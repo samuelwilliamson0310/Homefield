@@ -1,0 +1,437 @@
+# Homefield
+
+A personal, installable sports app: live scores, schedules, standings, game
+centers and news for the teams you follow. Built for an iPhone home screen and
+a desktop browser, with no ads, no accounts and **no running costs**.
+
+Default favorites are the **Buffalo Bills** and **Georgia Bulldogs**. Add or
+remove any team in 12 competitions: NFL, NCAA Football, NHL, AHL, MLB, NBA,
+NCAA Men's and Women's Basketball, MLS, Premier League, UEFA Champions League
+and the FIFA World Cup.
+
+> **Status:** Phase 1 complete (architecture, navigation, ESPN integration,
+> favorites, live scores, game center, standings, news, installable PWA).
+> See [Development progress](#development-progress).
+
+---
+
+## Contents
+
+- [Quick start](#quick-start)
+- [Architecture](#architecture)
+- [Data sources](#data-sources)
+- [Live updates and data usage](#live-updates-and-data-usage)
+- [Deployment](#deployment)
+- [Install on iPhone](#install-on-iphone)
+- [Notifications](#notifications)
+- [Testing](#testing)
+- [Adding a league or a data provider](#adding-a-league-or-a-data-provider)
+- [Known limitations](#known-limitations)
+- [Development progress](#development-progress)
+
+---
+
+## Quick start
+
+Requires Node.js 22.18 or newer.
+
+```bash
+npm install
+```
+
+```bash
+npm run dev
+```
+
+Open the printed URL (default `http://localhost:5173`). The service worker only
+runs in production builds; to try the installable/offline build locally:
+
+```bash
+npm run build
+```
+
+```bash
+npm run preview
+```
+
+| Script | What it does |
+| --- | --- |
+| `npm run dev` | Development server with hot reload |
+| `npm run build` | Type-check, then build the static site into `dist/` |
+| `npm run preview` | Serve `dist/` on port 4173 |
+| `npm test` | Unit tests against captured real payloads (offline, ~1 s) |
+| `npm run test:live` | Checks the app's parsing against **current** ESPN data (network) |
+| `npm run validate:endpoints` | Probes every endpoint for every league, writes [docs/ENDPOINTS.md](docs/ENDPOINTS.md) |
+| `npm run e2e:smoke` | Browser test of every page on phone and desktop viewports (see [Testing](#testing)) |
+| `npm run capture:fixtures` | Refreshes the payloads in `tests/fixtures/` |
+| `npm run icons` | Re-renders the PNG app icons from the SVG mark |
+
+Behind an HTTP proxy, Node's `fetch` needs `NODE_USE_ENV_PROXY=1` in front of
+the network scripts.
+
+---
+
+## Architecture
+
+A static single-page app. There is no backend: the browser requests public
+sports data directly from providers that allow cross-origin reads, caches it,
+and refreshes it on a schedule that depends on what is happening.
+
+```
+                       ┌──────────────────────── browser / installed PWA ───────────────────────┐
+  site.api.espn.com ◀──┤  providers/espn  ─┐                                                      │
+  sports.core.api…  ◀──┤                   ├─▶ normalized model ─▶ query cache ─▶ hooks ─▶ pages │
+  now.core.api…     ◀──┤  providers/       │   (domain/types.ts)   (dedupe, schedule,            │
+  thesportsdb.com   ◀──┤   thesportsdb    ─┘                        backoff, IndexedDB)           │
+                       │  providers/demo  (fictional data, only in Demo mode)                     │
+  a.espncdn.com     ◀──┤  logos & photos ◀── service worker image cache                           │
+                       └──────────────────────────────────────────────────────────────────────────┘
+```
+
+**Stack:** [Preact](https://preactjs.com) + [@preact/signals](https://github.com/preactjs/signals),
+TypeScript, Vite, Vitest. The production bundle is about 46 KB of gzipped
+JavaScript plus 6 KB of CSS. Hash routing (`#/scores?l=nfl`) means any static
+host works with no rewrite rules, including a home-screen launch.
+
+| Folder | Role |
+| --- | --- |
+| `src/domain/types.ts` | Provider-independent data model (Game, Competitor, GameStatus, Standings, NewsItem, GameDetail…). UI code only sees these types. |
+| `src/config/leagues.ts` | League registry: names, sport, schedule style (by day or by week), period names, and each provider's identifiers. |
+| `src/providers/` | One adapter per provider implementing `SportsDataProvider`, plus `registry.ts`, which picks providers per league and data category and falls back to the next one on failure. |
+| `src/data/query.ts` | Query engine: one shared request per key, subscriber-driven refresh intervals, exponential backoff with `Retry-After`, pause when hidden or offline, IndexedDB persistence for instant start-up, invalidation. |
+| `src/data/refresh-policy.ts` | Decides how often each thing refreshes (live favorite, live, starting soon, upcoming, final). |
+| `src/data/hooks.ts` | `useScoreboard`, `useLiveGame` (fast lane), `useGameDetail`, `useTeamSchedule`, `useStandings`, `useNews`, `useRankings`, `useTeams`. |
+| `src/ui/` | Pages (Home, Scores, Game Center, Team, Standings, News, Favorites, Settings), components and icons. |
+| `src/sw/sw.js` | Service worker template; the build injects the file list and a content hash. |
+| `src/state/settings.ts` | Settings persisted in `localStorage` (favorites, theme, time zone, refresh speeds, providers). |
+
+### Honest data states
+
+Every data view shows where its numbers came from and how old they are:
+
+| Badge | Meaning |
+| --- | --- |
+| **Live** (green) | Fetched from a live provider during this session and refreshing on schedule |
+| **Delayed** | From a provider that is not real time (AHL via TheSportsDB) |
+| **Cached** | Saved data shown because the provider is unreachable, you're offline, or the app is in the background. Shows its age. |
+| **Unavailable** | No data could be loaded; nothing is shown rather than guessing |
+| **Demo** | Fictional sample data (only when Demo mode is switched on, with a banner on every page) |
+
+Scores are never invented, interpolated or carried over from another source.
+If no provider answers, the page says so.
+
+---
+
+## Data sources
+
+All sources are free and need no API key.
+
+### ESPN public JSON (primary, 11 competitions)
+
+ESPN's site endpoints are **unofficial and undocumented**. They power ESPN's own
+web pages, return `Access-Control-Allow-Origin: *`, and have no published terms
+for third-party use, so Homefield treats them as best-effort for personal,
+non-commercial viewing: requests are cached, deduplicated and rate-limited,
+articles open on espn.com, and the app keeps working (with labeled cached data)
+if they change or disappear.
+
+Each endpoint was verified for every league rather than assumed;
+[docs/ENDPOINTS.md](docs/ENDPOINTS.md) has the latest matrix (86 of 86 checks
+passed on 2026-12-06).
+
+| Data | Endpoint (`{path}` e.g. `football/nfl`) |
+| --- | --- |
+| Scoreboard (scores, clocks, status, records, TV) | `site.api.espn.com/apis/site/v2/sports/{path}/scoreboard?dates=YYYYMMDD` or `?seasontype=2&week=13` |
+| Live status + score (10 s fast lane, ~1 KB) | `sports.core.api.espn.com/v2/sports/{sport}/leagues/{league}/events/{id}/competitions/{id}/status` and `/competitors/{teamId}/score` |
+| Game center (box score, plays, leaders, win probability) | `site.api.espn.com/apis/site/v2/sports/{path}/summary?event={id}` |
+| Team schedule, record, standing summary | `site.api.espn.com/apis/site/v2/sports/{path}/teams/{id}/schedule` |
+| Team list (all teams, colors) | `sports.core.api.espn.com/v3/sports/{path}/teams?limit=1000` |
+| Standings | `site.api.espn.com/apis/v2/sports/{path}/standings` |
+| College rankings (CFP, AP, Coaches) | `site.api.espn.com/apis/site/v2/sports/{path}/rankings` |
+| League / team news | `site.api.espn.com/apis/site/v2/sports/{path}/news?team={id}` |
+| Top headlines (all sports) | `now.core.api.espn.com/v1/sports/news` |
+| Logos and photos (resized by the CDN) | `a.espncdn.com/combiner/i?img=/i/teamlogos/…&w=&h=` |
+
+**Not used, on purpose:** ESPN's `site.api…/teams` and `site.api…/teams/{id}`
+send no CORS header, so a browser may not read them. Instead of routing around
+that with a proxy, the app uses the v3 team list and the team schedule
+endpoint, which do allow it.
+
+### League coverage
+
+| League | Provider | Scores | Live clock | Game center | Standings | Team schedule | News | Rankings |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| NFL | ESPN | ✅ | ✅ | ✅ | ✅ divisions + conference seeds | ✅ | ✅ | – |
+| NCAA Football (FBS) | ESPN | ✅ | ✅ | ✅ | ✅ conferences | ✅ | ✅ | ✅ CFP, AP, Coaches |
+| NHL | ESPN | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | – |
+| **AHL** | **TheSportsDB** | ✅ results and schedule, **delayed** | ❌ | ❌ | ❌ | ❌ | ❌ | – |
+| MLB | ESPN | ✅ | ✅ (count, outs, bases) | ✅ | ✅ | ✅ | ✅ | – |
+| NBA | ESPN | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | – |
+| NCAA Men's Basketball (D-I) | ESPN | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ AP, Coaches |
+| NCAA Women's Basketball (D-I) | ESPN | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ AP, Coaches |
+| MLS | ESPN | ✅ | ✅ | ✅ timeline + team stats | ✅ | ✅ | ✅ | – |
+| Premier League | ESPN | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | – |
+| UEFA Champions League | ESPN | ✅ | ✅ | ✅ | ✅ league phase | ✅ | ✅ | – |
+| FIFA World Cup | ESPN | ✅ | ✅ | ✅ | ✅ groups | ✅ | ✅ | – |
+
+### TheSportsDB (AHL)
+
+ESPN does not cover the AHL. The free tier of [TheSportsDB](https://www.thesportsdb.com)
+(public test key `123`, 30 requests/minute, CORS-enabled) provides AHL
+schedules and final scores. It has **no live scores** on the free tier, so AHL
+games are labeled **Delayed** and show only scheduled/final states. The AHL team
+list (31 teams) is built from TheSportsDB's own schedule data by
+`scripts/build-ahl-teams.mjs`, because the free tier's team lookup is limited.
+
+### Demo data
+
+Settings → Data providers → **Demo mode** swaps every provider for fictional teams and
+scores, with a banner on every page. It exists for trying the interface when
+providers are unreachable. It is off by default and never mixed with real data
+(cached data is keyed by provider, so demo results can't appear in real views).
+
+---
+
+## Live updates and data usage
+
+Refresh speed is set in **Settings → Live updates**. The default ("Real-time")
+matches the requested policy:
+
+| Situation | Real-time (default) | Balanced | Data saver |
+| --- | --- | --- | --- |
+| Your team is playing | 10 s | 20 s | 60 s |
+| Other live games | 30 s | 60 s | 2 min |
+| A game starts within the hour | 5 min | 10 min | 15 min |
+| Only upcoming games | 30 min | 60 min | 2 h |
+| Final and confirmed | stops | stops | stops |
+| Standings | after a game ends | after a game ends | after a game ends |
+| News | 15 min | 30 min | 60 min |
+
+How the request volume stays low:
+
+- **Fast lane for favorites.** A favorite's live game refreshes every 10 s from
+  three tiny core-API documents (~1 KB total) instead of the full scoreboard
+  (~150 KB): about 0.3 MB/hour instead of ~6.7 MB/hour. A period change or the
+  final whistle triggers one full scoreboard refresh.
+- **Shared requests.** Every component asking for the same data shares one
+  request and one timer.
+- **Event-driven invalidation.** When a game goes final, that league's
+  standings, rankings and the teams' schedules are refreshed once; otherwise
+  they are not polled.
+- **Backoff.** Failures retry after 5 s, 10 s, 20 s… up to 5 minutes, with
+  jitter, honoring `Retry-After` on HTTP 429.
+- **Background pause.** Nothing refreshes while the app is hidden or offline
+  (optional "Keep updating in the background" switch). Returning to the app
+  refreshes whatever is stale.
+- **Instant start.** The last good copy of each view is saved in IndexedDB and
+  shown immediately (labeled **Cached** with its age) while fresh data loads.
+- **Small images.** Logos are requested at display size from ESPN's image
+  resizer (~4 KB instead of ~38 KB) and cached by the service worker.
+
+Settings → Data usage shows requests and bytes per provider for this session.
+
+---
+
+## Deployment
+
+The build output (`dist/`) is a plain static site: HTML, one JS file, one CSS
+file, icons, a web manifest and a service worker. It needs no server code, no
+database, no storage and no secrets, and it uses relative paths, so it works at
+a domain root or in a subfolder.
+
+```bash
+npm run build
+```
+
+### ChatGPT Sites
+
+Findings when this was checked (December 2026, from OpenAI's documentation;
+re-check before relying on them):
+
+- Sites can host a compatible local project or a static build. Upload or
+  connect the contents of `dist/`.
+- Pricing: hosting is free through **January 31, 2027**. From **February 1, 2027**,
+  usage above the plan allowance is charged in credits (Plus includes 125
+  credits per month). A site with no storage uses no storage credits, and
+  traffic is billed per 100,000 requests to the site.
+- Homefield's traffic to the site itself is only the app shell. After the first
+  visit the service worker serves it from the device, and all sports data goes
+  from the browser directly to the providers, not through the site. Personal
+  use is a few hundred site requests a month, far inside any allowance, so the
+  expected cost is **$0**. Do not enable paid add-ons for this app; it needs
+  none.
+- Sites offers storage, secrets and scheduled agent automations, but no
+  documented web push or always-on background workers (see
+  [Notifications](#notifications)).
+
+### Any other static host (also $0)
+
+GitHub Pages, Cloudflare Pages and Netlify's free tiers all work unchanged:
+publish `dist/`. The included GitHub Actions workflow (`.github/workflows/ci.yml`)
+runs the tests, builds the site and uploads `dist/` as an artifact on every
+push; publishing it is not automatic.
+
+### Updates
+
+Each build gets a content hash. Installed copies download a new version in the
+background and show an **Update** banner; tapping it switches over. Nothing
+updates mid-game without your say-so.
+
+---
+
+## Install on iPhone
+
+1. Open the site in **Safari**.
+2. Tap **Share** → **Add to Home Screen**.
+3. Launch Homefield from the home screen: it opens full screen, uses the safe
+   areas around the notch and home indicator, and loads offline with your last
+   data.
+
+Settings → Offline & cache shows whether the app is installed, and About shows
+the version.
+
+---
+
+## Notifications
+
+**Not in Phase 1, by design.** Real game alerts (score changes, game start,
+final) need something to watch games while the app is closed, and then a push
+service to wake the phone:
+
+- iOS supports Web Push for home-screen web apps (iOS 16.4+), but a push must be
+  **sent by a server**. A closed app can't poll scores itself.
+- ChatGPT Sites has no documented web push sending or always-on background
+  worker. Its scheduled automations run agent tasks; they are not a push
+  service.
+- Free push-capable backends exist (for example a Cloudflare Worker with a cron
+  trigger plus Web Push), but that adds a separately hosted service, so it is
+  left for Phase 4 and will only be added with your approval.
+
+Settings → Notifications shows this device's support (Notification API, Push
+API, install state) so the decision can be made with real information.
+
+---
+
+## Testing
+
+| Layer | Command | What it proves |
+| --- | --- | --- |
+| Unit (60 tests) | `npm test` | Normalizers against real captured payloads: Georgia 34–Texas 17 SEC Championship, Georgia's record equals its schedule's W-L, Bills' standings row matches their record, NHL points order, EPL table, soccer running score rebuilt from key events equals the final, hockey goals; scheduler dedupe, backoff, `Retry-After`, pause/resume, invalidation; AHL parsing. |
+| Live data | `npm run test:live` | Fetches current scoreboards for all 11 ESPN leagues and checks every game's teams, scores and status after the app's normalization. For games in progress, checks the 10 s fast lane against the scoreboard. On 2026-12-06 this verified 193 games (62 in progress); the fast lane agreed exactly with every live game checked. |
+| Endpoints | `npm run validate:endpoints` | Status, CORS, payload size and content for each endpoint and league → [docs/ENDPOINTS.md](docs/ENDPOINTS.md). |
+| Browser | `npm run e2e:smoke` | Every page on an iPhone-sized and a desktop viewport: no script or console errors, no error states, game center renders, the service worker installs and the app loads offline. Every NFL score rendered on the Scores page is compared with ESPN's raw JSON. |
+
+The browser test drives the built site, so start `npm run preview` first. It
+uses Playwright with Chromium; if they aren't installed, run
+`npm install --no-save playwright` and `npx playwright install chromium`.
+
+**Why the browser test replays one host.** `site.api.espn.com` answers
+automated headless browsers with "Access Denied" (an anti-bot rule at ESPN's
+CDN), while answering normal browsers and clients. The test does not disguise
+the browser to get around that. Instead, `scripts/snapshot.mjs` captures
+responses with an ordinary client, and the smoke test serves those unmodified
+responses (with the CORS header exactly as ESPN sent it) to the test browser.
+Every other host (core API, news, images, TheSportsDB) is contacted live.
+
+```bash
+SMOKE_SNAPSHOT=/tmp/snap npm run e2e:smoke
+```
+
+The first run lists the URLs it needs in `/tmp/snap/missing.txt`; capture them,
+then run the smoke test again:
+
+```bash
+NODE_USE_ENV_PROXY=1 node scripts/snapshot.mjs /tmp/snap /tmp/snap/missing.txt
+```
+
+---
+
+## Adding a league or a data provider
+
+**A league ESPN already covers:** add an entry to `LEAGUES` in
+`src/config/leagues.ts` with its ESPN path (for example `soccer/esp.1` for La
+Liga). Menus, favorites, scores, standings and news pick it up automatically.
+Run `npm run validate:endpoints` to confirm what ESPN returns for it.
+
+**A new provider** (an official league feed, a paid API you approve later, an
+RSS feed):
+
+1. Create `src/providers/<name>/index.ts` implementing `SportsDataProvider`
+   (`src/providers/types.ts`). Implement only what it supports and declare that
+   in `supports(league, category)`.
+2. Convert its payloads to the types in `src/domain/types.ts`.
+3. Register it in `src/providers/registry.ts` and add its identifiers to the
+   leagues it serves.
+4. If it needs a key, don't put the key in this repository or in browser
+   code: a key shipped to the browser is public. Use a small server-side
+   function (for example, Sites secrets or a Cloudflare Worker secret) and
+   point the provider at it. Approve any cost first.
+
+Each league's provider order is its `providerOrder` in `leagues.ts`. Settings →
+Data providers can test a provider or switch it off; the registry falls back to
+the next provider when one fails or is off.
+
+---
+
+## Known limitations
+
+- **ESPN endpoints are unofficial.** They can change or be withdrawn without
+  notice and have no published terms for third-party use. The app degrades to
+  labeled cached data, and the provider layer allows replacing ESPN without UI
+  changes.
+- **Browser access to ESPN's site API could be blocked.** ESPN's CDN already
+  refuses headless/automated browsers. Normal Safari and Chrome work today; if
+  ESPN extends that rule, scores show as unavailable (never fabricated) and the
+  **Test** button in Settings → Data providers will show the failure.
+- **AHL is delayed and minimal.** TheSportsDB's free tier has no live scores,
+  standings, box scores or AHL news.
+- **College football team pages cover every division, but scoreboards and
+  standings show FBS.** FCS teams can be followed and their schedules load.
+- **No notifications yet** (see [Notifications](#notifications)).
+- **Background refresh on iPhone** is limited by iOS: an installed web app
+  stops running shortly after it leaves the screen.
+- **Playoff simulator, "Who should I root for?" and projections** are not
+  built yet (Phase 3). Standings show ESPN's official order and clinch markers
+  only.
+- **Time zones:** schedules are shown in your chosen zone (default Eastern,
+  12-hour). ESPN's "date" for a scoreboard day is the US Eastern date, so a
+  late West Coast game appears under the day it started in Eastern time.
+
+---
+
+## Development progress
+
+| Phase | Scope | Status |
+| --- | --- | --- |
+| 1 | Architecture, navigation, ESPN integration, favorites, live scores, mobile UI | ✅ Done |
+| 1+ | Game center (box score, plays, leaders, win probability), team pages, standings, rankings, news, installable offline PWA, AHL via TheSportsDB | ✅ Done (pulled forward) |
+| 2 | Deeper game centers (drive charts, shot maps, lineups, bracket views), player pages, schedule filters | Next |
+| 3 | Playoff picture, simulator, "Who should I root for?", projections clearly separated from official standings | Planned |
+| 4 | Notifications (needs a free push backend, with your approval) | Planned |
+| 5 | Polish: widgets-style home layouts, more leagues, accessibility audit | Planned |
+
+### Phase 1 log
+
+- Validated ESPN endpoints for all 11 ESPN-covered competitions, including
+  CORS behavior; found AHL coverage on TheSportsDB's free tier.
+- Built the provider layer (ESPN, TheSportsDB, demo), the normalized model and
+  per-league routing with fallback.
+- Built the query engine with adaptive intervals, backoff, background pause,
+  IndexedDB persistence and invalidation on game completion.
+- Built Home, Scores (day and week browsing), Game Center, Team, Standings
+  (division/conference, CFB rankings), News, Favorites and Settings; dark and
+  light themes; desktop side navigation and mobile bottom navigation.
+- PWA: manifest, icons, service worker with app-shell precache, image cache and
+  an update prompt.
+- Verified with captured-payload unit tests, live-data tests, an endpoint
+  matrix and phone/desktop browser tests that compare rendered scores with
+  ESPN's data.
+- Found and fixed during verification: ESPN's `/teams` list lacks CORS
+  (switched to the v3 team list); news requests were split per page size
+  (now one shared request per feed).
+
+---
+
+Homefield is a personal, non-commercial project and is not affiliated with
+ESPN, TheSportsDB, or any league or team. Team names and logos belong to their
+owners.
