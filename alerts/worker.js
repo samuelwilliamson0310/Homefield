@@ -3,6 +3,7 @@ import { keys, push } from './push.js';
 import { check, supports, choices } from './events.ts';
 
 const headers = {
+  'X-Homefield-Alerts': '2',
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
