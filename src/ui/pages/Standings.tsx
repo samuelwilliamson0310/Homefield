@@ -13,7 +13,7 @@ function Table({ group, standings, league, conferenceView }: { group: StandingsG
   const favs = favoriteKeys.value;
   const cols = standings.columns;
   return (
-    <div class="tablewrap" style={{ marginBottom: 12 }}>
+    <div class="tablewrap" style={{ marginBlockEnd: '16px' }}>
       <table class="table">
         <caption>{group.name}</caption>
         <thead>
