@@ -6,6 +6,7 @@ import { addDays, formatDateKey, isValidDateKey, PROVIDER_DAY_ZONE, todayKey } f
 import { pageRoute, setParams } from '../../lib/router';
 import { favoriteKeys, settings } from '../../state/settings';
 import { GameCard } from '../components/GameCard';
+import { LargeTitle, TitleMenu } from '../components/Chrome';
 import { FreshnessBadge } from '../components/Freshness';
 import { Empty, ErrorState, SkeletonCards } from '../components/States';
 import { sortGames } from '../gameUtils';
@@ -35,10 +36,12 @@ function DateStrip({ value, onChange }: { value: string; onChange: (d: string) =
   const days = Array.from({ length: 15 }, (_, i) => addDays(value, i - 7));
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    ref.current?.querySelector('[aria-current="date"]')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+    const strip = ref.current;
+    const selected = strip?.querySelector<HTMLElement>('[aria-current="date"]');
+    if (strip && selected) strip.scrollLeft = selected.offsetLeft - (strip.clientWidth - selected.offsetWidth) / 2;
   }, [value]);
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+    <div class="date-picker">
       <button class="icon-btn" aria-label="Previous week" onClick={() => onChange(addDays(value, -7))}>
         <IconChevronLeft />
       </button>
@@ -134,12 +137,12 @@ function SingleLeague({ league, date, week }: { league: LeagueDef; date?: string
         ) : (
           <DateStrip value={day} onChange={(d) => setParams({ d })} />
         )}
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+        <div class="scores-heading">
           <div class="league-label" style={{ margin: 0, ['--league' as string]: league.accent }}>
             {league.name}
             <span class="faint">{data ? `${data.games.length} game${data.games.length === 1 ? '' : 's'}` : ''}</span>
           </div>
-          <span style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+          <span class="scores-status">
             {league.schedule === 'week' ? (
               <button class="btn btn--sm" onClick={() => setParams(weekMode ? { d: todayKey(PROVIDER_DAY_ZONE), w: undefined } : { d: undefined })}>
                 {weekMode ? 'By day' : 'By week'}
@@ -184,11 +187,11 @@ function MyLeagues({ date }: { date: string }) {
           return null;
         }
         return (
-          <section key={id} aria-label={league.fullName}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <section key={id} class="scores-group" aria-label={league.fullName}>
+            <div class="scores-heading">
               <h2 class="league-label" style={{ ['--league' as string]: league.accent }}>
-                {league.fullName}
-                {r.data ? <span class="faint">{r.data.games.length} games</span> : null}
+                {league.name}
+                {r.data ? <span class="faint">{r.data.games.length} game{r.data.games.length === 1 ? '' : 's'}</span> : null}
               </h2>
               <FreshnessBadge freshness={r.freshness} meta={r.meta} hasData={!!r.data} />
             </div>
@@ -214,11 +217,15 @@ export function ScoresPage() {
   const w = params.get('w')?.match(/^(\d+)-(\d+)$/);
   const week = w ? { seasonType: Number(w[1]), week: Number(w[2]) } : undefined;
   return (
-    <>
-      <div class="toolbar">
-        <LeagueChips value={league?.id ?? 'fav'} onChange={(id) => setParams({ l: id === 'fav' ? undefined : id, w: undefined })} />
-      </div>
+    <div class="scores-page">
+      <LargeTitle title="Scores" action={
+        <div class="feed-pill">
+          <TitleMenu title={league?.name ?? 'My Leagues'} label="League" value={league?.id ?? 'fav'}
+            items={[{ id: 'fav', label: 'My Leagues' }, ...LEAGUES.map(l => ({ id: l.id, label: l.fullName }))]}
+            onSelect={id => setParams({ l: id === 'fav' ? undefined : id, w: undefined })} />
+        </div>
+      } />
       {league ? <SingleLeague key={league.id} league={league} date={date} week={week} /> : <MyLeagues date={date ?? todayKey(PROVIDER_DAY_ZONE)} />}
-    </>
+    </div>
   );
 }

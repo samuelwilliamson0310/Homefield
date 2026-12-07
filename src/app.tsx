@@ -196,7 +196,7 @@ export function App() {
 
       <main class="main" id="main" key={pageKey} inert={!!sheet}>
         <Banners />
-        {large ? <LargeTitle title={large} /> : null}
+        {large && pageId !== 'scores' ? <LargeTitle title={large} /> : null}
         <Page r={page} />
         <p class="attrib">
           Scores and news: ESPN public data (unofficial) · AHL: TheSportsDB (delayed). {APP_NAME} is a personal, non-commercial app and isn’t affiliated with any league or
