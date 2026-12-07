@@ -1,7 +1,7 @@
 /* Homefield service worker (template: the build injects the precache list and version).
  *
- * - App shell: precached at install, served cache-first, so the app opens
- *   instantly and offline. A new deploy installs alongside the old one and
+ * - App shell: precached at install. Navigations check the network first and
+ *   fall back to the cached app when offline. A new deploy installs alongside the old one and
  *   waits; the app shows an "Update" banner and activates it on request.
  * - Team logos/headshots from ESPN's image CDN: cache-first with a size cap.
  *   Only CORS responses are stored (opaque responses waste storage quota).
@@ -51,16 +51,17 @@ self.addEventListener('message', (event) => {
 
 async function shellResponse(request) {
   const cache = await caches.open(SHELL_CACHE);
-  const hit = await cache.match(request, { ignoreSearch: request.mode === 'navigate' });
-  if (hit) return hit;
+  return (await cache.match(request)) || fetch(request);
+}
+
+async function appNavigation(request) {
   try {
     return await fetch(request);
-  } catch (err) {
-    if (request.mode === 'navigate') {
-      const index = await cache.match(indexUrl);
-      if (index) return index;
-    }
-    throw err;
+  } catch (error) {
+    const cache = await caches.open(SHELL_CACHE);
+    const index = await cache.match(indexUrl);
+    if (index && !index.redirected) return index;
+    throw error;
   }
 }
 
@@ -100,11 +101,11 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
 
   if (url.origin === scopeUrl.origin) {
-    if (request.mode === 'navigate' && url.href.startsWith(scopeUrl.href)) {
-      event.respondWith(shellResponse(new Request(indexUrl)).catch(() => fetch(request)));
+    const bare = url.origin + url.pathname;
+    if (request.mode === 'navigate') {
+      if (bare === scopeUrl.href || bare === indexUrl) event.respondWith(appNavigation(request));
       return;
     }
-    const bare = url.origin + url.pathname;
     if (shellSet.has(bare)) event.respondWith(shellResponse(request));
     return;
   }
