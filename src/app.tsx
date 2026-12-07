@@ -53,7 +53,7 @@ function compactTitle(r: Route): string {
   const [page, a] = r.segments;
   if (!page) {
     const f = r.params.get('f');
-    return getLeague(f ?? '')?.name ?? (f === 'teams' ? 'My Teams' : 'My Scoreboard');
+    return getLeague(f ?? '')?.name ?? 'My Teams';
   }
   if (page === 'team') return getLeague(a)?.name ?? 'Team';
   return LARGE_TITLES[page] ?? APP_NAME;
