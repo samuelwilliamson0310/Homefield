@@ -23,7 +23,7 @@ function serviceWorkerPlugin(): Plugin {
     apply: 'build',
     generateBundle(_options, bundle) {
       const hash = createHash('sha256');
-      const files = new Set<string>(['./', 'index.html']);
+      const files = new Set<string>(['index.html']);
       for (const [fileName, chunk] of Object.entries(bundle)) {
         if (fileName.endsWith('.map')) continue;
         files.add(fileName);
@@ -37,8 +37,8 @@ function serviceWorkerPlugin(): Plugin {
         hash.update(file);
         hash.update(readFileSync(join(publicDir, file)));
       }
-      const version = hash.digest('hex').slice(0, 12);
       const template = readFileSync(join(process.cwd(), 'src/sw/sw.js'), 'utf8');
+      const version = hash.update(template).digest('hex').slice(0, 12);
       const source = template
         .replace('__PRECACHE_MANIFEST__', JSON.stringify([...files].sort()))
         .replace('__CACHE_VERSION__', JSON.stringify(version));
