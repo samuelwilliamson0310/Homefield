@@ -1,4 +1,5 @@
 import type { ComponentChildren } from 'preact';
+import { useState } from 'preact/hooks';
 import { getLeague } from '../../config/leagues';
 import type { Game, TeamRef } from '../../domain/types';
 import { useNews, useTeams, useTeamSchedule } from '../../data/hooks';
@@ -7,6 +8,7 @@ import { gameHref, href } from '../../lib/router';
 import { formatTime } from '../../lib/time';
 import { favoriteKeys, settings, toggleFavoriteTeam } from '../../state/settings';
 import { FreshnessBadge } from '../components/Freshness';
+import { Segmented } from '../components/Chrome';
 import { GameCard } from '../components/GameCard';
 import { NewsCard } from '../components/NewsCard';
 import { Empty, ErrorState, Section, SkeletonCards } from '../components/States';
@@ -71,6 +73,7 @@ function ScheduleRow({ game, teamKey }: { game: Game; teamKey: string }) {
 }
 
 export function TeamPage({ leagueId, teamId }: { leagueId: string; teamId: string }) {
+  const [scheduleView, setScheduleView] = useState<'all' | 'upcoming' | 'results'>('all');
   const league = getLeague(leagueId);
   const schedule = useTeamSchedule(league?.id, teamId);
   const hasSchedule = !!schedule.key;
@@ -98,6 +101,11 @@ export function TeamPage({ leagueId, teamId }: { leagueId: string; teamId: strin
   const { live } = featuredGames(games, key);
   const upcoming = games.filter((g) => g.status.state === 'pre' && g.id !== live?.id).sort((a, b) => a.date.localeCompare(b.date));
   const results = games.filter((g) => g.status.state === 'post' && g.id !== live?.id).sort((a, b) => b.date.localeCompare(a.date));
+  const fullSchedule = [...games].filter((g) => g.id !== live?.id).sort((a, b) => a.date.localeCompare(b.date));
+  const visibleSchedule = scheduleView === 'upcoming' ? upcoming : scheduleView === 'results' ? [...results].reverse() : fullSchedule;
+  const scheduleRange = fullSchedule.length
+    ? `${new Date(fullSchedule[0].date).toLocaleDateString('en-US', { timeZone: settings.value.timeZone, month: 'short', year: 'numeric' })} – ${new Date(fullSchedule[fullSchedule.length - 1].date).toLocaleDateString('en-US', { timeZone: settings.value.timeZone, month: 'short', year: 'numeric' })}`
+    : undefined;
   const color = accentFor(team.color, team.altColor, dark);
 
   return (
@@ -127,34 +135,39 @@ export function TeamPage({ leagueId, teamId }: { leagueId: string; teamId: strin
               <GameCard game={live} fetchedAt={schedule.meta.fetchedAt} showDate />
             </Section>
           ) : null}
-          <div class="two-col">
-            <Section title="Upcoming" sub={upcoming.length ? `${upcoming.length} game${upcoming.length === 1 ? '' : 's'}` : undefined}>
-              {!s && schedule.meta.loading ? (
-                <SkeletonCards count={3} height={52} />
-              ) : upcoming.length ? (
-                <div class="card sched">
-                  {upcoming.slice(0, 12).map((g) => (
-                    <ScheduleRow key={g.id} game={g} teamKey={key} />
-                  ))}
-                </div>
-              ) : (
-                <Empty title="No upcoming games in this schedule">The provider lists the current season; later games appear once they’re scheduled.</Empty>
-              )}
-            </Section>
-            <Section title="Results">
-              {!s && schedule.meta.loading ? (
-                <SkeletonCards count={3} height={52} />
-              ) : results.length ? (
-                <div class="card sched">
-                  {results.map((g) => (
-                    <ScheduleRow key={g.id} game={g} teamKey={key} />
-                  ))}
-                </div>
-              ) : (
-                <Empty title="No completed games yet" />
-              )}
-            </Section>
-          </div>
+          <Section
+            title="Full schedule"
+            sub={fullSchedule.length ? `${fullSchedule.length} games · ${results.length} played · ${upcoming.length} upcoming${scheduleRange ? ` · ${scheduleRange}` : ''}` : undefined}
+          >
+            <div class="schedule-toolbar">
+              <Segmented
+                label="Schedule view"
+                value={scheduleView}
+                options={[
+                  { value: 'all', label: 'All' },
+                  { value: 'upcoming', label: 'Upcoming' },
+                  { value: 'results', label: 'Results' },
+                ]}
+                onChange={setScheduleView}
+                compact
+              />
+            </div>
+            {!s && schedule.meta.loading ? (
+              <SkeletonCards count={6} height={52} />
+            ) : visibleSchedule.length ? (
+              <div class="card sched sched--season">
+                {visibleSchedule.map((game) => (
+                  <ScheduleRow key={game.id} game={game} teamKey={key} />
+                ))}
+              </div>
+            ) : scheduleView === 'upcoming' ? (
+              <Empty title="No upcoming games in this schedule">The current season schedule is complete.</Empty>
+            ) : scheduleView === 'results' ? (
+              <Empty title="No completed games yet" />
+            ) : (
+              <Empty title="No season schedule available" />
+            )}
+          </Section>
           {schedule.meta.error && !s ? <ErrorState error={schedule.meta.error} onRetry={schedule.refetch} what="the schedule" /> : null}
         </>
       ) : (
