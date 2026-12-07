@@ -69,6 +69,7 @@ export async function registerServiceWorker(): Promise<void> {
     swStatus.value = 'active';
     navigator.serviceWorker.addEventListener('message', (e) => {
       if (e.data?.type === 'VERSION') swVersion.value = e.data.version;
+      if (e.data?.type === 'OPEN_ALERT') location.hash = e.data.route;
     });
     navigator.serviceWorker.controller?.postMessage({ type: 'GET_VERSION' });
     let reloading = false;

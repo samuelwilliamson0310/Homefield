@@ -1,3 +1,4 @@
+import { AlertBanner } from './ui/GameAlerts';
 import { effect } from '@preact/signals';
 import { render } from 'preact';
 import { App } from './app';
@@ -24,7 +25,7 @@ effect(() => {
   queueMicrotask(rescheduleAll);
 });
 
-render(<App />, document.getElementById('app')!);
+render(<><App /><AlertBanner /></>, document.getElementById('app')!);
 
 void registerServiceWorker();
 // Drop persisted cache entries older than the retention window, after first paint.

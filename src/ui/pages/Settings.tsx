@@ -1,3 +1,4 @@
+import { GameAlerts } from '../GameAlerts';
 import { Fragment } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { LEAGUES } from '../../config/leagues';
@@ -7,7 +8,7 @@ import { clearAll, stats } from '../../data/persist';
 import { resetUsage, sessionStartedAt, usage } from '../../data/usage';
 import { formatDuration, relativeAge, zoneAbbreviation } from '../../lib/time';
 import { PROVIDERS } from '../../providers/registry';
-import { applyUpdate, checkForUpdate, isStandalone, notificationCapabilities, swStatus, swVersion, updateReady } from '../../pwa';
+import { applyUpdate, checkForUpdate, isStandalone, swStatus, swVersion, updateReady } from '../../pwa';
 import { REFRESH_PRESETS, resetSettings, settings, updateSettings, type RefreshPreset, type RefreshSettings, type ThemeMode } from '../../state/settings';
 import { errorText, useTick } from '../components/Freshness';
 
@@ -126,7 +127,7 @@ function CacheInfo() {
 export function SettingsPage() {
   const s = settings.value;
   const now = useTick(5000);
-  const caps = notificationCapabilities();
+
   const deviceZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const zones = [...COMMON_ZONES];
   if (deviceZone && !zones.some(([z]) => z === deviceZone)) zones.unshift([deviceZone, 'This device']);
@@ -140,6 +141,7 @@ export function SettingsPage() {
 
   return (
     <>
+      <GameAlerts />
       <div class="settings-group">
         <h2>Appearance</h2>
         <div class="list">
@@ -304,26 +306,6 @@ export function SettingsPage() {
         <p class="help">
           Each league can use a different provider per data type, and the app falls back to cached data or another enabled provider if one fails. Paid providers are never enabled automatically.
         </p>
-      </div>
-
-      <div class="settings-group">
-        <h2>Notifications</h2>
-        <div class="list">
-          <div class="setting" style={{ alignItems: 'flex-start' }}>
-            <div class="setting__label">
-              <b>Game alerts</b>
-              <small>
-                Planned for Phase 4. Alerts while the app is closed need a push server that watches games around the clock; ChatGPT Sites does not document background jobs or web push, and Homefield won’t add a paid
-                service for it.
-              </small>
-              <small>
-                This device: Notifications API {caps.notificationApi ? 'yes' : 'no'} · Push API {caps.pushApi ? 'yes' : 'no'} · Permission {caps.permission} · {caps.standalone ? 'installed app' : 'browser tab'}
-                {caps.ios && !caps.standalone ? ' · On iPhone, web notifications require adding Homefield to the Home Screen first.' : ''}
-              </small>
-            </div>
-            <span class="pill">Not yet</span>
-          </div>
-        </div>
       </div>
 
       <div class="settings-group">

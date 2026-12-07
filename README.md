@@ -340,21 +340,7 @@ the version.
 
 ## Notifications
 
-**Not in Phase 1, by design.** Real game alerts (score changes, game start,
-final) need something to watch games while the app is closed, and then a push
-service to wake the phone:
-
-- iOS supports Web Push for home-screen web apps (iOS 16.4+), but a push must be
-  **sent by a server**. A closed app can't poll scores itself.
-- ChatGPT Sites has no documented web push sending or always-on background
-  worker. Its scheduled automations run agent tasks; they are not a push
-  service.
-- Free push-capable backends exist (for example a Cloudflare Worker with a cron
-  trigger plus Web Push), but that adds a separately hosted service, so it is
-  left for Phase 4 and will only be added with your approval.
-
-Settings → Notifications shows this device's support (Notification API, Push
-API, install state) so the decision can be made with real information.
+Choose **Settings → Game alerts** for per-team in-app alerts. For alerts while Homefield is closed, follow the [Lock Screen setup](alerts/README.md).
 
 ---
 
@@ -441,7 +427,7 @@ the next provider when one fails or is off.
   standings, box scores or AHL news.
 - **College football team pages cover every division, but scoreboards and
   standings show FBS.** FCS teams can be followed and their schedules load.
-- **No notifications yet** (see [Notifications](#notifications)).
+- **Background alerts require setup** (see [Notifications](#notifications)).
 - **Background refresh on iPhone** is limited by iOS: an installed web app
   stops running shortly after it leaves the screen.
 - **Playoff simulator, "Who should I root for?" and projections** are not
@@ -462,7 +448,7 @@ the next provider when one fails or is off.
 | 1.5 | iOS-style redesign: scoreboard home, face-off cards, game sheet with swipe paging, team-color headers, live drive tracker | ✅ Done |
 | 2 | Deeper game centers (full drive charts, shot maps, lineups, bracket views), player pages, schedule filters | Next |
 | 3 | Playoff picture, simulator, "Who should I root for?", projections clearly separated from official standings | Planned |
-| 4 | Notifications (needs a free push backend, with your approval) | Planned |
+| 4 | Game alerts with optional personal push service | Implemented |
 | 5 | Polish: widgets-style home layouts, more leagues, accessibility audit | Planned |
 
 ### Phase 1 log

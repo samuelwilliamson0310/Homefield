@@ -56,6 +56,7 @@ async function shellResponse(request) {
 
 async function appNavigation(request) {
   try {
+    // Preserve the browser's navigation request, including Sites sign-in redirects.
     return await fetch(request);
   } catch (error) {
     const cache = await caches.open(SHELL_CACHE);
@@ -103,7 +104,9 @@ self.addEventListener('fetch', (event) => {
   if (url.origin === scopeUrl.origin) {
     const bare = url.origin + url.pathname;
     if (request.mode === 'navigate') {
-      if (bare === scopeUrl.href || bare === indexUrl) event.respondWith(appNavigation(request));
+      if (bare === scopeUrl.href || bare === indexUrl) {
+        event.respondWith(appNavigation(request));
+      }
       return;
     }
     if (shellSet.has(bare)) event.respondWith(shellResponse(request));
@@ -114,4 +117,23 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(imageResponse(event));
   }
   // Everything else (provider APIs) goes straight to the network.
+});
+
+self.addEventListener('push', event => {
+  const n = event.data.json();
+  const route = /^#\/(game\/[a-z]+\/\d+|settings)$/.test(n.route) ? n.route : '#/';
+  event.waitUntil(self.registration.showNotification(n.title, {
+    body: n.body, tag: n.tag, icon: new URL('icons/icon-192.png', scopeUrl).href, data: { route }
+  }));
+});
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const url = indexUrl + event.notification.data.route;
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({type:'window'});
+    const client = windows.find(w => w.url.startsWith(scopeUrl.href));
+    if (!client) return self.clients.openWindow(url);
+    await client.focus();
+    client.postMessage({type:'OPEN_ALERT',route:event.notification.data.route});
+  })());
 });

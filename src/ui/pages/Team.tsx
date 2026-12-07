@@ -1,9 +1,9 @@
 import type { ComponentChildren } from 'preact';
-import { useState } from 'preact/hooks';
+import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { getLeague } from '../../config/leagues';
 import type { Game, TeamRef } from '../../domain/types';
 import { useNews, useTeams, useTeamSchedule } from '../../data/hooks';
-import { accentFor } from '../../lib/color';
+import { hexToRgb, luminance } from '../../lib/color';
 import { gameHref, href } from '../../lib/router';
 import { formatTime } from '../../lib/time';
 import { favoriteKeys, settings, toggleFavoriteTeam } from '../../state/settings';
@@ -15,7 +15,6 @@ import { Empty, ErrorState, Section, SkeletonCards } from '../components/States'
 import { TeamLogo } from '../components/TeamLogo';
 import { featuredGames, resultFor, sides } from '../gameUtils';
 import { IconStar } from '../icons';
-import { resolvedTheme } from '../theme';
 
 function ScheduleRow({ game, teamKey }: { game: Game; teamKey: string }) {
   const { timeZone, hour12 } = settings.value;
@@ -80,16 +79,29 @@ export function TeamPage({ leagueId, teamId }: { leagueId: string; teamId: strin
   // Without a schedule provider (AHL) the team list supplies name, colors and logo.
   const teams = useTeams(!hasSchedule ? league?.id : undefined);
   const news = useNews(league ? { leagueId: league.id, teamId, limit: 8 } : null);
-  const dark = resolvedTheme.value === 'dark';
-  if (!league) return <Empty title="Unknown league" />;
 
-  const key = `${league.id}:${teamId}`;
+  const key = `${leagueId}:${teamId}`;
   const fav = settings.value.favoriteTeams.find((f) => f.key === key);
   const s = schedule.data;
   const listed = teams.data?.find((t) => t.id === teamId);
   const team: (TeamRef & { record?: string; standingSummary?: string }) | undefined = s?.team ?? listed ?? (fav ? { ...fav } : undefined);
   const isFav = favoriteKeys.value.has(key);
 
+  const hero = useRef<HTMLDivElement>(null);
+  const brand = [team?.color, team?.altColor].find(c => hexToRgb(c));
+  const color = brand ? '#' + brand.trim().replace(/^#/, '') : '#08644f';
+  useLayoutEffect(() => {
+    const app = hero.current?.closest<HTMLElement>('.app');
+    if (!app) return;
+    app.style.setProperty('--team', color);
+    app.classList.add('team-page');
+    return () => {
+      app.classList.remove('team-page');
+      app.style.removeProperty('--team');
+    };
+  }, [color, !!team]);
+
+  if (!league) return <Empty title="Unknown league" />;
   if (!team) {
     if (schedule.meta.error) return <ErrorState error={schedule.meta.error} onRetry={schedule.refetch} what="this team" />;
     if (teams.meta.error) return <ErrorState error={teams.meta.error} onRetry={teams.refetch} what="this team" />;
@@ -106,11 +118,10 @@ export function TeamPage({ leagueId, teamId }: { leagueId: string; teamId: strin
   const scheduleRange = fullSchedule.length
     ? `${new Date(fullSchedule[0].date).toLocaleDateString('en-US', { timeZone: settings.value.timeZone, month: 'short', year: 'numeric' })} – ${new Date(fullSchedule[fullSchedule.length - 1].date).toLocaleDateString('en-US', { timeZone: settings.value.timeZone, month: 'short', year: 'numeric' })}`
     : undefined;
-  const color = accentFor(team.color, team.altColor, dark);
 
   return (
     <>
-      <div class="team-hero" style={{ ['--team' as string]: color }}>
+      <div ref={hero} class={`team-hero${luminance(color) > 0.18 ? ' team-hero--bright' : ''}`}>
         <TeamLogo team={team} size={72} decorative={false} />
         <div style={{ minWidth: 0 }}>
           <h1>{team.displayName}</h1>

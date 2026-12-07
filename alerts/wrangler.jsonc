@@ -1,0 +1,9 @@
+{
+  "name": "homefield-alerts",
+  "main": "worker.js",
+  "compatibility_date": "2025-09-01",
+  "workers_dev": true,
+  "durable_objects": {"bindings":[{"name":"WATCH","class_name":"Watch"}]},
+  "migrations": [{"tag":"v1","new_sqlite_classes":["Watch"]}],
+  "triggers": {"crons":["* * * * *"]}
+}
