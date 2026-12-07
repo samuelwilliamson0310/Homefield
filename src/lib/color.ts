@@ -32,3 +32,18 @@ export function accentFor(primary: string | undefined, alternate: string | undef
 export function textOn(hex: string | undefined): string {
   return luminance(hex) > 0.45 ? '#0b0f17' : '#ffffff';
 }
+
+/**
+ * A team color to use as a fill under white text (game headers, card washes).
+ * Skips near-black (vanishes on a black UI) and near-white (unreadable) colors.
+ */
+export function fillFor(primary: string | undefined, alternate: string | undefined, fallback = '#3a3a3c'): string {
+  const ok = (c: string | undefined) => {
+    if (!hexToRgb(c)) return false;
+    const l = luminance(c);
+    return l > 0.012 && l < 0.6;
+  };
+  if (ok(primary)) return `#${primary}`;
+  if (ok(alternate)) return `#${alternate}`;
+  return fallback;
+}

@@ -89,6 +89,13 @@ export interface Situation {
   downDistanceText?: string;
   possessionTeamId?: string;
   isRedZone?: boolean;
+  down?: number;
+  /** Yards to go (ignored for "& Goal"). */
+  distance?: number;
+  /** Ball spot as "<team abbreviation> <yard line>", e.g. "NYG 40", or "50". */
+  possessionText?: string;
+  homeTimeouts?: number;
+  awayTimeouts?: number;
   /** Baseball */
   balls?: number;
   strikes?: number;

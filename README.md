@@ -10,14 +10,16 @@ NCAA Men's and Women's Basketball, MLS, Premier League, UEFA Champions League
 and the FIFA World Cup.
 
 > **Status:** Phase 1 complete (architecture, navigation, ESPN integration,
-> favorites, live scores, game center, standings, news, installable PWA).
-> See [Development progress](#development-progress).
+> favorites, live scores, game center, standings, news, installable PWA), plus
+> an iOS-style redesign. See [Design](#design) and
+> [Development progress](#development-progress).
 
 ---
 
 ## Contents
 
 - [Quick start](#quick-start)
+- [Design](#design)
 - [Architecture](#architecture)
 - [Data sources](#data-sources)
 - [Live updates and data usage](#live-updates-and-data-usage)
@@ -71,6 +73,49 @@ the network scripts.
 
 ---
 
+## Design
+
+The interface follows the conventions of iOS sports and system apps, so it
+feels at home when installed on an iPhone. It's an original implementation:
+it uses the platform's system font and no Apple artwork, icons, fonts or
+names.
+
+- **True black, grouped cards.** Black background (`#000`) with `#1c1c1e`
+  cards in dark mode; `#f2f2f7` with white cards in light mode. Inset
+  grouped lists with hairline separators and the standard system colors
+  (blue for actions, red for live, green for switches).
+- **Large titles.** Each tab opens with a 34 pt title. A translucent bar with
+  a compact title fades in once the large title scrolls away.
+- **Scoreboard home.** The title is a pull-down menu (My Scoreboard, My
+  Teams or any single league). A segmented control switches between
+  Yesterday, Today and Upcoming. Favorite teams sit in a row of logo bubbles
+  with a red ring while they're playing.
+- **Face-off score cards.** Away team, score, status, score, home team, with
+  a faint wash of each team's color. Losing scores are dimmed. A strip below
+  shows down and distance, or bases and count, plus the last play.
+- **Game details as a sheet.** Tapping a game slides a card up over the list.
+  Swipe down, press Esc or tap ✕ to dismiss it. Swipe sideways or use ← → to
+  step through the other games in the list you came from ("3 of 14"). The
+  list stays mounted underneath, so closing returns you to the same scroll
+  position. A shared game link opens the sheet over Home. On desktop the
+  sheet is a centered panel.
+- **Team-color game header.** A gradient from the away team's color to the
+  home team's color, with the score, period and clock. Live football adds a
+  **drive tracker**: field position, line to gain, direction, red zone and
+  each team's timeouts. Live baseball shows bases, count and outs.
+- **Navigation.** Five tabs at the bottom on a phone (Home, Scores, Standings,
+  News, Favorites) with a translucent tab bar; a sidebar on desktop.
+  Settings is the gear in the top bar. The tab bar was kept from the original
+  spec. It could be reduced to a single scoreboard screen if you'd prefer.
+- **Motion** is short and springy (sheet, segmented thumb, menus) and turns
+  off with the system's Reduce Motion setting.
+
+Design tokens and components are in `src/styles/app.css`. Page chrome
+(large title, segmented control, title menu) is in
+`src/ui/components/Chrome.tsx`; the sheet is `src/ui/GameSheet.tsx`.
+
+---
+
 ## Architecture
 
 A static single-page app. There is no backend: the browser requests public
@@ -101,7 +146,8 @@ host works with no rewrite rules, including a home-screen launch.
 | `src/data/query.ts` | Query engine: one shared request per key, subscriber-driven refresh intervals, exponential backoff with `Retry-After`, pause when hidden or offline, IndexedDB persistence for instant start-up, invalidation. |
 | `src/data/refresh-policy.ts` | Decides how often each thing refreshes (live favorite, live, starting soon, upcoming, final). |
 | `src/data/hooks.ts` | `useScoreboard`, `useLiveGame` (fast lane), `useGameDetail`, `useTeamSchedule`, `useStandings`, `useNews`, `useRankings`, `useTeams`. |
-| `src/ui/` | Pages (Home, Scores, Game Center, Team, Standings, News, Favorites, Settings), components and icons. |
+| `src/ui/` | Pages (Home, Scores, Team, Standings, News, Favorites, Settings), the game details sheet (`GameSheet.tsx` + `pages/Game.tsx`), components and icons. |
+| `src/lib/router.ts` | Hash router. Game URLs open as a sheet over the page underneath (`pageRoute`), so the list keeps its state. |
 | `src/sw/sw.js` | Service worker template; the build injects the file list and a content hash. |
 | `src/state/settings.ts` | Settings persisted in `localStorage` (favorites, theme, time zone, refresh speeds, providers). |
 
@@ -319,7 +365,7 @@ API, install state) so the decision can be made with real information.
 | Unit (60 tests) | `npm test` | Normalizers against real captured payloads: Georgia 34–Texas 17 SEC Championship, Georgia's record equals its schedule's W-L, Bills' standings row matches their record, NHL points order, EPL table, soccer running score rebuilt from key events equals the final, hockey goals; scheduler dedupe, backoff, `Retry-After`, pause/resume, invalidation; AHL parsing. |
 | Live data | `npm run test:live` | Fetches current scoreboards for all 11 ESPN leagues and checks every game's teams, scores and status after the app's normalization. For games in progress, checks the 10 s fast lane against the scoreboard. On 2026-12-06 this verified 193 games (62 in progress); the fast lane agreed exactly with every live game checked. |
 | Endpoints | `npm run validate:endpoints` | Status, CORS, payload size and content for each endpoint and league → [docs/ENDPOINTS.md](docs/ENDPOINTS.md). |
-| Browser | `npm run e2e:smoke` | Every page on an iPhone-sized and a desktop viewport: no script or console errors, no error states, game center renders, the service worker installs and the app loads offline. Every NFL score rendered on the Scores page is compared with ESPN's raw JSON. |
+| Browser | `npm run e2e:smoke` | Every page on an iPhone-sized and a desktop viewport, in dark and light mode: no script or console errors, no error states. The game sheet opens over the list, steps to the next game with →, closes with Esc back to the same list, and opens from a cold-start game link. The service worker installs and the app loads offline. Every NFL score rendered on the Scores page is compared with ESPN's raw JSON. |
 
 The browser test drives the built site, so start `npm run preview` first. It
 uses Playwright with Chromium; if they aren't installed, run
@@ -383,6 +429,14 @@ the next provider when one fails or is off.
   refuses headless/automated browsers. Normal Safari and Chrome work today; if
   ESPN extends that rule, scores show as unavailable (never fabricated) and the
   **Test** button in Settings → Data providers will show the failure.
+- **Top headlines can briefly fail CORS.** The CDN in front of
+  `now.core.api.espn.com` (all-sports headlines) only adds its public
+  `Access-Control-Allow-Origin: *` header when a request carries an `Origin`,
+  and it doesn't vary its cache on that header. A copy first cached for a
+  non-browser client therefore reaches browsers without the header. The app
+  retries once under a different cache key (`limit=21`), which normally
+  succeeds. The browser console still logs the first, blocked attempt. League
+  and team news use `site.api.espn.com`, which always sends the header.
 - **AHL is delayed and minimal.** TheSportsDB's free tier has no live scores,
   standings, box scores or AHL news.
 - **College football team pages cover every division, but scoreboards and
@@ -405,7 +459,8 @@ the next provider when one fails or is off.
 | --- | --- | --- |
 | 1 | Architecture, navigation, ESPN integration, favorites, live scores, mobile UI | ✅ Done |
 | 1+ | Game center (box score, plays, leaders, win probability), team pages, standings, rankings, news, installable offline PWA, AHL via TheSportsDB | ✅ Done (pulled forward) |
-| 2 | Deeper game centers (drive charts, shot maps, lineups, bracket views), player pages, schedule filters | Next |
+| 1.5 | iOS-style redesign: scoreboard home, face-off cards, game sheet with swipe paging, team-color headers, live drive tracker | ✅ Done |
+| 2 | Deeper game centers (full drive charts, shot maps, lineups, bracket views), player pages, schedule filters | Next |
 | 3 | Playoff picture, simulator, "Who should I root for?", projections clearly separated from official standings | Planned |
 | 4 | Notifications (needs a free push backend, with your approval) | Planned |
 | 5 | Polish: widgets-style home layouts, more leagues, accessibility audit | Planned |
@@ -429,6 +484,26 @@ the next provider when one fails or is off.
 - Found and fixed during verification: ESPN's `/teams` list lacks CORS
   (switched to the v3 team list); news requests were split per page size
   (now one shared request per feed).
+
+### Redesign log (1.5)
+
+- New design system: true-black and grouped-card palettes for dark and light,
+  large titles with a compact translucent bar, segmented controls with a
+  sliding thumb, inset grouped lists, iOS-style switches and chips.
+- Home is now a scoreboard: feed menu (My Scoreboard, My Teams, any league),
+  Yesterday/Today/Upcoming, favorite-team bubbles with live rings, My Teams
+  rows with last result or next game.
+- Score cards use a face-off layout with team-color washes. Game details open
+  as a sheet with a team-color gradient header, swipe/arrow paging through
+  the list, and swipe-down to dismiss.
+- Live football: ESPN's game summary has no down-and-distance block, so the
+  sheet reads the spot from the last play of the current drive and takes
+  timeouts from the scoreboard. Unit tests check this against a live
+  scoreboard and summary captured at the same moment, plus the field
+  geometry (direction, line to gain, goal to go).
+- Verified with the phone and desktop smoke test (dark and light), and with a
+  live NFL scoreboard capture rendered in the browser to check the drive
+  tracker.
 
 ---
 

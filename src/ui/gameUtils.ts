@@ -57,3 +57,24 @@ export function mergeGames(sources: Array<{ games: Game[]; fetchedAt?: number }>
   }
   return out;
 }
+
+/** Ball position on a 0–100 scale from the away team's goal line (left) to the home team's (right). */
+export function ballSpot(game: Game): { x: number; dir: -1 | 0 | 1; firstDown?: number; goalToGo: boolean } | undefined {
+  const s = game.situation;
+  const text = s?.possessionText?.trim();
+  if (!s || !text) return undefined;
+  let x: number | undefined;
+  const m = text.match(/^(.+?)\s+(\d{1,2})$/);
+  if (/^50$/.test(text) || (m && Number(m[2]) === 50)) x = 50;
+  else if (m) {
+    const side = m[1].toUpperCase();
+    const yd = Number(m[2]);
+    if (side === game.away.team.abbreviation.toUpperCase()) x = yd;
+    else if (side === game.home.team.abbreviation.toUpperCase()) x = 100 - yd;
+  }
+  if (x === undefined) return undefined;
+  const dir: -1 | 0 | 1 = s.possessionTeamId === game.away.team.id ? 1 : s.possessionTeamId === game.home.team.id ? -1 : 0;
+  const goalToGo = /goal/i.test(s.downDistanceText ?? '');
+  const firstDown = dir && s.distance && !goalToGo ? Math.min(100, Math.max(0, x + dir * s.distance)) : undefined;
+  return { x, dir, firstDown, goalToGo };
+}

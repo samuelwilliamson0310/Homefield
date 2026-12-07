@@ -1,13 +1,15 @@
 import type { ComponentChildren } from 'preact';
+import { useEffect, useState } from 'preact/hooks';
 import { getLeague } from './config/leagues';
 import { appOnline } from './data/query';
-import { href, navigate, route } from './lib/router';
+import { goBack, href, isSheetRoute, pageRoute, route, type Route } from './lib/router';
 import { applyUpdate, updateReady } from './pwa';
 import { settings, updateSettings } from './state/settings';
-import { BrandMark, IconChevronLeft, IconHome, IconNews, IconScores, IconSettings, IconStandings, IconStar, IconWifiOff } from './ui/icons';
+import { LargeTitle } from './ui/components/Chrome';
 import { Empty } from './ui/components/States';
+import { GameSheet } from './ui/GameSheet';
+import { BrandMark, IconChevronLeft, IconHome, IconNews, IconScores, IconSettings, IconStandings, IconStar, IconWifiOff } from './ui/icons';
 import { FavoritesPage } from './ui/pages/Favorites';
-import { GamePage } from './ui/pages/Game';
 import { HomePage } from './ui/pages/Home';
 import { NewsPage } from './ui/pages/News';
 import { ScoresPage } from './ui/pages/Scores';
@@ -32,52 +34,45 @@ const NAV: NavDef[] = [
   { id: 'favorites', label: 'Favorites', path: '/favorites', icon: (p) => <IconStar {...p} /> },
 ];
 
-/** Which nav tab a route belongs to (game/team pages keep the tab you came from highlighted as Scores). */
+/** Tab-level pages get an iOS large title; Home draws its own (with the feed menu). */
+const LARGE_TITLES: Record<string, string> = {
+  scores: 'Scores',
+  standings: 'Standings',
+  news: 'News',
+  favorites: 'Favorites',
+  settings: 'Settings',
+};
+
 function sectionOf(seg: string | undefined): string {
   if (!seg) return 'home';
-  if (seg === 'game' || seg === 'team') return 'scores';
+  if (seg === 'team') return 'scores';
   return seg;
 }
 
-function titleFor(segments: string[]): string {
-  const [page, a] = segments;
-  switch (page) {
-    case undefined:
-      return APP_NAME;
-    case 'scores':
-      return 'Scores';
-    case 'standings':
-      return 'Standings';
-    case 'news':
-      return 'News';
-    case 'favorites':
-      return 'Favorites';
-    case 'settings':
-      return 'Settings';
-    case 'game':
-      return getLeague(a)?.name ? `${getLeague(a)!.name} Game` : 'Game';
-    case 'team':
-      return getLeague(a)?.name ?? 'Team';
-    default:
-      return APP_NAME;
+function compactTitle(r: Route): string {
+  const [page, a] = r.segments;
+  if (!page) {
+    const f = r.params.get('f');
+    return getLeague(f ?? '')?.name ?? (f === 'teams' ? 'My Teams' : 'My Scoreboard');
   }
+  if (page === 'team') return getLeague(a)?.name ?? 'Team';
+  return LARGE_TITLES[page] ?? APP_NAME;
 }
 
-/** In-app navigations this session, so Back never leaves the app on a cold deep link. */
-let inAppSteps = 0;
-if (typeof window !== 'undefined') window.addEventListener('hashchange', () => inAppSteps++);
-
-function goBack() {
-  if (inAppSteps > 0) {
-    inAppSteps -= 2; // history.back() itself fires a hashchange
-    history.back();
-  } else {
-    navigate('/');
-  }
+/** Whether the page has scrolled far enough that the large title is gone (iOS shows the compact title then). */
+function useScrolled(threshold = 44): boolean {
+  const [scrolled, setScrolled] = useState(false);
+  useEffect(() => {
+    const on = () => setScrolled(window.scrollY > threshold);
+    on();
+    window.addEventListener('scroll', on, { passive: true });
+    return () => window.removeEventListener('scroll', on);
+  }, [threshold]);
+  return scrolled;
 }
 
-function Page() {
-  const [page, a, b] = route.value.segments;
+function Page({ r }: { r: Route }) {
+  const [page, a, b] = r.segments;
   switch (page) {
     case undefined:
       return <HomePage />;
@@ -91,8 +86,6 @@ function Page() {
       return <FavoritesPage />;
     case 'settings':
       return <SettingsPage />;
-    case 'game':
-      return a && b ? <GamePage key={`${a}:${b}`} leagueId={a} gameId={b} /> : <NotFound />;
     case 'team':
       return a && b ? <TeamPage key={`${a}:${b}`} leagueId={a} teamId={b} /> : <NotFound />;
     default:
@@ -124,7 +117,7 @@ function Banners() {
           <span>
             <b>Demo mode.</b> Teams and scores are fictional sample data, not real results.
           </span>
-          <button class="btn btn--sm" style={{ marginLeft: 'auto' }} onClick={() => updateSettings({ demoMode: false })}>
+          <button class="btn btn--sm" onClick={() => updateSettings({ demoMode: false })}>
             Use live data
           </button>
         </div>
@@ -132,7 +125,7 @@ function Banners() {
       {updateReady.value ? (
         <div class="banner banner--update" role="status">
           <span>A new version of {APP_NAME} is ready.</span>
-          <button class="btn btn--sm btn--primary" style={{ marginLeft: 'auto' }} onClick={applyUpdate}>
+          <button class="btn btn--sm btn--primary" onClick={applyUpdate}>
             Update
           </button>
         </div>
@@ -142,18 +135,28 @@ function Banners() {
 }
 
 export function App() {
-  const segments = route.value.segments;
-  const section = sectionOf(segments[0]);
-  const detail = segments[0] === 'game' || segments[0] === 'team';
-  const title = titleFor(segments);
-  if (typeof document !== 'undefined') document.title = title === APP_NAME ? APP_NAME : `${title} · ${APP_NAME}`;
+  const page = pageRoute.value;
+  const current = route.value;
+  const sheet = isSheetRoute(current) && current.segments[1] && current.segments[2] ? { leagueId: current.segments[1], gameId: current.segments[2] } : undefined;
+  const pageId = page.segments[0];
+  const section = sectionOf(pageId);
+  const isTeam = pageId === 'team';
+  const large = pageId ? LARGE_TITLES[pageId] : undefined;
+  const hasLargeTitle = !pageId || !!large;
+  const scrolled = useScrolled(isTeam ? 120 : 44);
+  const title = compactTitle(page);
+  const pageKey = page.segments.join('/');
+
+  useEffect(() => {
+    document.title = sheet ? `Game · ${APP_NAME}` : !pageId ? APP_NAME : `${title} · ${APP_NAME}`;
+  }, [title, pageId, !!sheet]);
 
   return (
     <div class="app">
       <a class="sr-only" href="#main">
         Skip to content
       </a>
-      <nav class="sidenav" aria-label="Primary">
+      <nav class="sidenav" aria-label="Primary" inert={!!sheet}>
         <div class="sidenav__brand">
           <BrandMark class="brandmark" aria-hidden /> {APP_NAME}
         </div>
@@ -170,33 +173,38 @@ export function App() {
         </a>
       </nav>
 
-      <header class="topbar">
-        {detail ? (
-          <button class="icon-btn" onClick={goBack} aria-label="Back" style={{ marginLeft: -10 }}>
-            <IconChevronLeft />
-          </button>
-        ) : null}
-        <h1 class="topbar__title">
-          {!detail ? <BrandMark class="brandmark" aria-hidden /> : null}
+      <header class={`navbar ${scrolled || !hasLargeTitle ? 'is-scrolled' : ''} ${isTeam && !scrolled ? 'is-clear' : ''}`} inert={!!sheet}>
+        <div class="navbar__side">
+          {isTeam ? (
+            <button class="navbar__back" onClick={goBack} aria-label="Back">
+              <IconChevronLeft />
+              <span>Back</span>
+            </button>
+          ) : null}
+        </div>
+        <div class="navbar__title" aria-hidden={hasLargeTitle && !scrolled}>
           {title}
-        </h1>
-        {section !== 'settings' ? (
-          <a class="icon-btn" href={href('/settings')} aria-label="Settings">
-            <IconSettings />
-          </a>
-        ) : null}
+        </div>
+        <div class="navbar__side navbar__side--end">
+          {section !== 'settings' ? (
+            <a class="icon-btn" href={href('/settings')} aria-label="Settings">
+              <IconSettings />
+            </a>
+          ) : null}
+        </div>
       </header>
 
-      <main class="main" id="main" key={segments.join('/')}>
+      <main class="main" id="main" key={pageKey} inert={!!sheet}>
         <Banners />
-        <Page />
+        {large ? <LargeTitle title={large} /> : null}
+        <Page r={page} />
         <p class="attrib">
           Scores and news: ESPN public data (unofficial) · AHL: TheSportsDB (delayed). {APP_NAME} is a personal, non-commercial app and isn’t affiliated with any league or
           provider.
         </p>
       </main>
 
-      <nav class="bottomnav" aria-label="Primary">
+      <nav class="tabbar" aria-label="Primary" inert={!!sheet}>
         {NAV.map((n) => (
           <a key={n.id} class="navitem" href={href(n.path)} aria-current={section === n.id ? 'page' : undefined}>
             {n.icon({ 'aria-hidden': true })}
@@ -204,6 +212,8 @@ export function App() {
           </a>
         ))}
       </nav>
+
+      {sheet ? <GameSheet leagueId={sheet.leagueId} gameId={sheet.gameId} /> : null}
     </div>
   );
 }

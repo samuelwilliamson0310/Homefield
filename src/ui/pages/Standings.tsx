@@ -2,7 +2,7 @@ import { getLeague, LEAGUES, type LeagueDef } from '../../config/leagues';
 import type { Standings, StandingsGroup, StandingsRow } from '../../domain/types';
 import { useStandings } from '../../data/hooks';
 import { providerChain } from '../../providers/registry';
-import { route, setParams, teamHref } from '../../lib/router';
+import { pageRoute, setParams, teamHref } from '../../lib/router';
 import { favoriteKeys, settings } from '../../state/settings';
 import { FreshnessBadge } from '../components/Freshness';
 import { Empty, ErrorState, SkeletonCards } from '../components/States';
@@ -92,7 +92,7 @@ function hasClinchers(groups: StandingsGroup[]): boolean {
 
 function LeagueStandings({ league }: { league: LeagueDef }) {
   const result = useStandings(league.id);
-  const params = route.value.params;
+  const params = pageRoute.value.params;
   const view = params.get('v') ?? 'division';
   const conf = params.get('c');
   const { data, meta } = result;
@@ -183,7 +183,7 @@ function LeagueStandings({ league }: { league: LeagueDef }) {
 
 export function StandingsPage() {
   const s = settings.value;
-  const param = route.value.params.get('l');
+  const param = pageRoute.value.params.get('l');
   const fallback = s.favoriteTeams[0]?.leagueId ?? s.favoriteLeagues[0] ?? 'nfl';
   const league = getLeague(param ?? fallback) ?? LEAGUES[0];
   return (

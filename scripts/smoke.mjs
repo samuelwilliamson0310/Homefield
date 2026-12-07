@@ -22,6 +22,8 @@ if (shots) mkdirSync(shots, { recursive: true });
 
 const ROUTES = [
   ['home', '#/'],
+  ['home-upcoming', '#/?b=upcoming'],
+  ['home-nfl', '#/?f=nfl'],
   ['scores', '#/scores'],
   ['scores-nfl', '#/scores?l=nfl'],
   ['standings', '#/standings?l=nfl'],
@@ -66,6 +68,10 @@ async function run(name, contextOptions) {
   page.on('console', (m) => {
     if (m.type() === 'error') problems.push(`console: ${m.text()}`);
   });
+  let newsFallbackOk = false;
+  page.on('response', (r) => {
+    if (r.url().startsWith('https://now.core.api.espn.com/') && r.ok() && r.headers()['access-control-allow-origin']) newsFallbackOk = true;
+  });
   const requests = new Map();
   page.on('requestfinished', (r) => {
     const host = new URL(r.url()).host;
@@ -91,12 +97,12 @@ async function run(name, contextOptions) {
     if (existsSync(file)) {
       const raw = JSON.parse(JSON.parse(readFileSync(file, 'utf8')).body);
       await page.goto(base + `#/scores?l=nfl&d=${day}`, { waitUntil: 'domcontentloaded' });
-      await page.waitForSelector('a.game', { timeout: 15_000 }).catch(() => {});
-      const cards = await page.$$eval('a.game', (els) =>
+      await page.waitForSelector('a.sc', { timeout: 15_000 }).catch(() => {});
+      const cards = await page.$$eval('a.sc', (els) =>
         els.map((a) => ({
           id: a.getAttribute('href').split('/').pop(),
-          names: [...a.querySelectorAll('.game__name')].map((n) => n.textContent.trim()),
-          scores: [...a.querySelectorAll('.game__score')].map((n) => n.textContent.trim()),
+          names: [...a.querySelectorAll('.sc__label')].map((n) => n.textContent.trim()),
+          scores: [...a.querySelectorAll('.sc__score')].map((n) => n.textContent.trim()),
         })),
       );
       let checked = 0;
@@ -123,17 +129,73 @@ async function run(name, contextOptions) {
     }
   }
 
-  // Open the first game on the scores page (game center).
+  // Game details open as a sheet over the list: page through games, then dismiss back to the list.
   await page.goto(base + '#/scores?l=nfl', { waitUntil: 'domcontentloaded' });
-  await page.waitForSelector('a.game', { timeout: 15_000 }).catch(() => {});
-  const firstGame = page.locator('a.game').first();
-  if (await firstGame.count()) {
-    await firstGame.click();
-    await page.waitForSelector('.gc-head', { timeout: 15_000 }).catch(() => problems.push('game center did not render'));
+  await page.waitForSelector('a.sc', { timeout: 15_000 }).catch(() => {});
+  const cardCount = await page.locator('a.sc').count();
+  if (cardCount) {
+    await page.locator('a.sc').first().click();
+    await page.waitForSelector('.sheet .gh', { timeout: 15_000 }).catch(() => problems.push('game sheet did not render'));
     await page.waitForTimeout(1500);
     if (shots) await page.screenshot({ path: join(shots, `${name}-game.png`), fullPage: false });
+    if (!(await page.locator('main.main a.sc').count())) problems.push('sheet: list underneath was unmounted');
+    if (cardCount > 1) {
+      const before = new URL(page.url()).hash;
+      await page.keyboard.press('ArrowRight');
+      await page.waitForFunction((h) => location.hash !== h, before, { timeout: 5000 }).catch(() => problems.push('sheet: ArrowRight did not move to the next game'));
+      const count = (await page.locator('.sheet__count').innerText().catch(() => '')).replace(/\s+/g, ' ');
+      if (!/^2 of \d+$/.test(count)) problems.push(`sheet: pager shows "${count}" after moving to the next game`);
+      await page.waitForTimeout(800);
+      if (shots) await page.screenshot({ path: join(shots, `${name}-game-2.png`), fullPage: false });
+    }
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.sheet-layer', { state: 'detached', timeout: 5000 }).catch(() => problems.push('sheet: Escape did not close it'));
+    if (!new URL(page.url()).hash.startsWith('#/scores')) problems.push(`sheet: closing returned to ${new URL(page.url()).hash}, expected the scores list`);
   } else {
     problems.push('no NFL games listed');
+  }
+
+  // A game link opened directly (shared URL) shows the sheet over Home.
+  const direct = await page.locator('main.main a.sc').first().getAttribute('href').catch(() => null);
+  if (direct) {
+    // Hash-only navigation doesn't reload the document; reload so this is a cold start on the game URL.
+    await page.goto(base + direct, { waitUntil: 'domcontentloaded' });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.sheet .gh', { timeout: 15_000 }).catch(() => problems.push('direct game link: sheet did not render'));
+    await page.locator('.sheet__close').click();
+    await page.waitForSelector('.sheet-layer', { state: 'detached', timeout: 5000 }).catch(() => problems.push('direct game link: close button did not close the sheet'));
+  }
+
+  // Light appearance.
+  if (shots) {
+    await page.evaluate(() => {
+      const key = 'homefield:settings:v1';
+      const s = JSON.parse(localStorage.getItem(key) || '{}');
+      localStorage.setItem(key, JSON.stringify({ ...s, theme: 'light' }));
+    });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    for (const [id, hash] of [['home', '#/'], ['standings', '#/standings?l=nfl']]) {
+      await page.goto(base + hash, { waitUntil: 'domcontentloaded' });
+      await page.waitForFunction(() => !document.querySelector('.skel'), null, { timeout: 15_000 }).catch(() => {});
+      await page.waitForTimeout(600);
+      await page.screenshot({ path: join(shots, `${name}-light-${id}.png`), fullPage: false });
+    }
+    await page.goto(base + '#/scores?l=nfl', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('a.sc', { timeout: 15_000 }).catch(() => {});
+    const first = page.locator('main.main a.sc').first();
+    if (await first.count()) {
+      await first.click();
+      await page.waitForSelector('.sheet .gh', { timeout: 15_000 }).catch(() => {});
+      await page.waitForTimeout(1200);
+      await page.screenshot({ path: join(shots, `${name}-light-game.png`), fullPage: false });
+      await page.keyboard.press('Escape');
+    }
+    await page.evaluate(() => {
+      const key = 'homefield:settings:v1';
+      const s = JSON.parse(localStorage.getItem(key) || '{}');
+      localStorage.setItem(key, JSON.stringify({ ...s, theme: 'dark' }));
+    });
+    await page.reload({ waitUntil: 'domcontentloaded' });
   }
 
   // Offline: once the service worker controls the page, the shell must load without network.
@@ -144,7 +206,7 @@ async function run(name, contextOptions) {
   if (controlled) {
     await ctx.setOffline(true);
     await page.goto(base + '#/', { waitUntil: 'domcontentloaded' });
-    const shell = await page.locator('.bottomnav, .sidenav').count();
+    const shell = await page.locator('.tabbar, .sidenav').count();
     if (!shell) problems.push('offline: app shell did not load');
     const offlineBanner = await page.locator('.banner--offline').count();
     if (!offlineBanner) problems.push('offline: banner not shown');
@@ -155,7 +217,13 @@ async function run(name, contextOptions) {
   }
 
   // Offline navigation logs net::ERR_INTERNET_DISCONNECTED for provider calls; that is expected.
-  const real = problems.filter((p) => !/ERR_INTERNET_DISCONNECTED|Failed to load resource/.test(p));
+  // now.core.api.espn.com's CDN caches responses without varying on Origin, so a copy
+  // first cached for a non-browser client lacks its public CORS header. The provider
+  // retries under another cache key; the browser still logs the first, blocked attempt.
+  const known = problems.filter((p) => /now\.core\.api\.espn\.com.*blocked by CORS policy/.test(p));
+  if (known.length && newsFallbackOk) console.log(`[${name}] note: ${known.length} top-news request(s) hit ESPN's CDN copy without a CORS header; the retry succeeded`);
+  else if (known.length) problems.push('top news: blocked by CORS and no readable response from now.core.api.espn.com');
+  const real = problems.filter((p) => !/ERR_INTERNET_DISCONNECTED|Failed to load resource/.test(p) && !known.includes(p));
   console.log(`\n[${name}] requests by host:`, Object.fromEntries(requests));
   if (real.length) {
     failures += real.length;

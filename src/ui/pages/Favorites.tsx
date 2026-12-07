@@ -1,7 +1,7 @@
 import { useState } from 'preact/hooks';
 import { getLeague, LEAGUES } from '../../config/leagues';
 import { useTeams } from '../../data/hooks';
-import { route, setParams, teamHref } from '../../lib/router';
+import { pageRoute, setParams, teamHref } from '../../lib/router';
 import { favoriteKeys, moveFavoriteTeam, settings, toggleFavoriteLeague, toggleFavoriteTeam } from '../../state/settings';
 import { Empty, ErrorState, Section } from '../components/States';
 import { TeamLogo } from '../components/TeamLogo';
@@ -52,7 +52,7 @@ function TeamPicker({ leagueId }: { leagueId: string }) {
 
 export function FavoritesPage() {
   const s = settings.value;
-  const leagueParam = route.value.params.get('l') ?? s.favoriteTeams[0]?.leagueId ?? 'nfl';
+  const leagueParam = pageRoute.value.params.get('l') ?? s.favoriteTeams[0]?.leagueId ?? 'nfl';
   const league = getLeague(leagueParam) ?? LEAGUES[0];
   return (
     <>

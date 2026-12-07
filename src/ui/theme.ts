@@ -16,6 +16,6 @@ export function installTheme(): void {
     const theme = resolvedTheme.value;
     document.documentElement.dataset.theme = theme;
     const meta = document.querySelector('meta[name="theme-color"]');
-    meta?.setAttribute('content', theme === 'dark' ? '#0a0d13' : '#f3f5f9');
+    meta?.setAttribute('content', theme === 'dark' ? '#000000' : '#f2f2f7');
   });
 }

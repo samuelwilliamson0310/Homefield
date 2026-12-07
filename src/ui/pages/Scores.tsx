@@ -3,7 +3,7 @@ import { getLeague, LEAGUES, type LeagueDef } from '../../config/leagues';
 import type { CalendarWeek, Scoreboard } from '../../domain/types';
 import { useScoreboard, useScoreboards, type UseQueryResult } from '../../data/hooks';
 import { addDays, formatDateKey, isValidDateKey, PROVIDER_DAY_ZONE, todayKey } from '../../lib/time';
-import { route, setParams } from '../../lib/router';
+import { pageRoute, setParams } from '../../lib/router';
 import { favoriteKeys, settings } from '../../state/settings';
 import { GameCard } from '../components/GameCard';
 import { FreshnessBadge } from '../components/Freshness';
@@ -206,7 +206,7 @@ function MyLeagues({ date }: { date: string }) {
 }
 
 export function ScoresPage() {
-  const params = route.value.params;
+  const params = pageRoute.value.params;
   const leagueParam = params.get('l') ?? 'fav';
   const league = leagueParam === 'fav' ? undefined : getLeague(leagueParam);
   const d = params.get('d') ?? undefined;

@@ -104,8 +104,15 @@ export const espnProvider: SportsDataProvider = {
   async getNews(query: NewsQuery, ctx) {
     const limit = query.limit ?? 20;
     if (query.top || !query.league) {
-      const json = await getJson(ESPN_ID, withParams(NOW, { limit }), ctx);
-      return normalizeNews(json);
+      const json = await getJson(ESPN_ID, withParams(NOW, { limit }), ctx).catch((err: unknown) => {
+        // This host's CDN doesn't vary its cache on Origin: a copy first cached for a
+        // non-browser client lacks the (public, *) CORS header and the browser blocks it.
+        // Ask once more under a different cache key; that copy is normally browser-made.
+        const online = typeof navigator === 'undefined' || navigator.onLine;
+        if (err instanceof ProviderError && err.kind === 'network' && online) return getJson(ESPN_ID, withParams(NOW, { limit: limit + 1 }), ctx);
+        throw err;
+      });
+      return normalizeNews(json).slice(0, limit);
     }
     const url = withParams(`${SITE}/${path(query.league)}/news`, { limit, team: query.teamId });
     const json = await getJson(ESPN_ID, url, ctx);

@@ -2,7 +2,7 @@ import { getLeague, LEAGUES } from '../../config/leagues';
 import type { NewsItem } from '../../domain/types';
 import { useNewsMany, type NewsParams } from '../../data/hooks';
 import { providerChain } from '../../providers/registry';
-import { route, setParams } from '../../lib/router';
+import { pageRoute, setParams } from '../../lib/router';
 import { settings } from '../../state/settings';
 import { FreshnessBadge } from '../components/Freshness';
 import { NewsCard } from '../components/NewsCard';
@@ -10,7 +10,7 @@ import { Empty, ErrorState, SkeletonCards } from '../components/States';
 
 export function NewsPage() {
   const s = settings.value;
-  const filter = route.value.params.get('f') ?? 'mine';
+  const filter = pageRoute.value.params.get('f') ?? 'mine';
   const team = s.favoriteTeams.find((t) => t.key === filter);
   const league = getLeague(filter);
 

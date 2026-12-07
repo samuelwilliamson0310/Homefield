@@ -182,6 +182,11 @@ function normalizeSituation(s: Raw): Situation | undefined {
     downDistanceText: str(s.downDistanceText) ?? str(s.shortDownDistanceText),
     possessionTeamId: str(s.possession),
     isRedZone: typeof s.isRedZone === 'boolean' ? s.isRedZone : undefined,
+    down: num(s.down),
+    distance: num(s.distance),
+    possessionText: str(s.possessionText),
+    homeTimeouts: num(s.homeTimeouts),
+    awayTimeouts: num(s.awayTimeouts),
     balls: num(s.balls),
     strikes: num(s.strikes),
     outs: num(s.outs),
@@ -494,12 +499,36 @@ export function ordinal(n: number): string {
   return n + (s[(v - 20) % 10] ?? s[v] ?? s[0]);
 }
 
+/**
+ * Football summaries carry no `situation` block; the state after the last play
+ * of the current drive gives the same down, distance and spot.
+ */
+export function driveSituation(json: Raw): Raw | undefined {
+  const cur = json?.drives?.current;
+  const plays = arr(cur?.plays);
+  const last = plays[plays.length - 1];
+  const end = last?.end;
+  if (!end || !str(end.possessionText)) return undefined;
+  const toGo = num(end.yardsToEndzone);
+  return {
+    downDistanceText: end.downDistanceText,
+    shortDownDistanceText: end.shortDownDistanceText,
+    possession: end.team?.id ?? cur.team?.id,
+    possessionText: end.possessionText,
+    down: end.down,
+    distance: end.distance,
+    isRedZone: toGo !== undefined ? toGo <= 20 : undefined,
+    lastPlay: { text: last.text },
+  };
+}
+
 function headerToGame(json: Raw, league: LeagueDef): Game | undefined {
   const header = json?.header;
   if (!header) return undefined;
   const comp = arr(header.competitions)[0] ?? {};
   // The summary header has the same competition shape as the scoreboard; reuse the event normalizer.
-  const game = normalizeEvent({ ...header, competitions: [{ ...comp, situation: json?.situation ?? comp.situation }], links: header.links }, league);
+  const situation = json?.situation ?? comp.situation ?? (league.sport === 'football' ? driveSituation(json) : undefined);
+  const game = normalizeEvent({ ...header, competitions: [{ ...comp, situation }], links: header.links }, league);
   if (!game) return undefined;
   const venue = json?.gameInfo?.venue;
   return { ...game, venue: game.venue ?? str(venue?.fullName) };
