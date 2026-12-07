@@ -56,7 +56,9 @@ export async function push(pair, sub, notice) {
   const body = join(salt, [0, 0, 16, 0, 65], pub, new Uint8Array(data));
   const res = await fetch(url, {
     method: 'POST',
-    redirect: 'error',
+    // Workers on the configured compatibility date support manual redirects.
+    // Never forward the signed request. The non-2xx check below rejects redirects.
+    redirect: 'manual',
     headers: {
       Authorization: 'vapid t=' + jwt + '.' + signature + ', k=' + pair.publicKey,
       TTL: '300',
