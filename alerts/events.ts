@@ -104,7 +104,14 @@ export function detect(league: string, event: any, rules: Rules, history: Histor
     tag: key + '-' + labels.join('-') + '-' + score + '-' + period,
   };
 }
-export async function check(rules: Rules, history: History, send: (notice: Notice) => Promise<void>) {
+/** Reads one scoreboard. The Worker passes a shared loader so each league is fetched once per run, however many devices follow it. */
+export type Load = (url: string) => Promise<any>;
+export const loadJson: Load = async (url) => {
+  const res = await fetch(url, { signal: AbortSignal.timeout(12000) });
+  if (!res.ok) throw Error('HTTP ' + res.status);
+  return res.json();
+};
+export async function check(rules: Rules, history: History, send: (notice: Notice) => Promise<void>, load: Load = loadJson) {
   const now = Date.now();
   for (const key of Object.keys(history)) if (now - history[key].seen > 86400000) delete history[key];
   const active = new Set(
@@ -124,9 +131,7 @@ export async function check(rules: Rules, history: History, send: (notice: Notic
         '/scoreboard?limit=400' +
         (group ? '&groups=' + group : '');
       try {
-        const res = await fetch(url, { signal: AbortSignal.timeout(12000) });
-        if (!res.ok) return;
-        for (const event of (await res.json()).events ?? []) {
+        for (const event of (await load(url)).events ?? []) {
           const key = league + '/' + event.id;
           const prev = history[key];
           const notice = detect(league, event, rules, history, now);

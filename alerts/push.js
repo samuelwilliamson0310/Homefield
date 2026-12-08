@@ -22,16 +22,20 @@ async function derive(secret, salt, info, length) {
   const key = await api.importKey('raw', secret, 'HKDF', false, ['deriveBits']);
   return new Uint8Array(await api.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt, info }, key, length * 8));
 }
+// Browser push services only, so the Worker never posts anywhere else.
+const SERVICES = ['https://web.push.apple.com', 'https://fcm.googleapis.com', 'https://updates.push.services.mozilla.com'];
+export function pushService(endpoint) {
+  try {
+    const url = new URL(endpoint);
+    if (url.username || url.password || url.protocol !== 'https:') return false;
+    return SERVICES.includes(url.origin) || /^https:\/\/[a-z0-9-]+\.notify\.windows\.com$/.test(url.origin);
+  } catch {
+    return false;
+  }
+}
 export async function push(pair, sub, notice) {
+  if (!pushService(sub.endpoint)) throw Error('Unsupported push service');
   const url = new URL(sub.endpoint);
-  if (
-    !['https://web.push.apple.com', 'https://fcm.googleapis.com', 'https://updates.push.services.mozilla.com'].includes(
-      url.origin,
-    ) ||
-    url.username ||
-    url.password
-  )
-    throw Error('Unsupported push service');
   const jwt =
     jwtPart({ typ: 'JWT', alg: 'ES256' }) +
     '.' +

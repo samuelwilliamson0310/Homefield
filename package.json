@@ -15,6 +15,7 @@
     "capture:fixtures": "node scripts/capture-fixtures.mjs",
     "icons": "node scripts/gen-icons.mjs",
     "e2e:smoke": "node scripts/smoke.mjs",
+    "e2e:alerts": "node scripts/alerts-e2e.mjs",
     "test:live": "LIVE=1 vitest run tests/live.test.ts"
   },
   "engines": {

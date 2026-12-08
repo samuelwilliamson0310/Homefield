@@ -14,6 +14,7 @@ import {
   type History,
   type Notice,
 } from '../../alerts/events';
+import { ALERTS_URL } from '../config/alerts';
 import { notificationCapabilities, swStatus } from '../pwa';
 import { settings } from '../state/settings';
 
@@ -33,9 +34,10 @@ const device = signal(initial.device);
 const names = signal<GameNames>(initial.names ?? {});
 const error = signal('');
 const notices = signal<Notice[]>([]);
+/** Phone sign-up in progress, and its last success message. */
+const phoneBusy = signal(false);
+const phoneNote = signal('');
 const active = () => Object.keys(rules.value).length > 0;
-const deploy =
-  'https://deploy.workers.cloudflare.com/?url=https://github.com/samuelwilliamson0310/Homefield/tree/main/alerts';
 effect(() => {
   const favorites = new Set(settings.value.favoriteTeams.map((t) => t.key));
   const keep = (k: string) => (gameRule(k) ? !expiredGame(k, Date.now()) : favorites.has(k));
@@ -53,27 +55,145 @@ effect(() => {
   }
 });
 
-async function request(url: string, path: string, token: string, data: object = {}) {
+class ServiceError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+const MESSAGES: Record<string, string> = {
+  origin: 'Phone notifications only work on the published Homefield site.',
+  busy: 'Already confirming this phone. Wait a few seconds and try again.',
+  full: 'Homefield’s alert service is full right now. In-app alerts still work.',
+  expired: 'This phone’s notification subscription was refused. Try again.',
+  proof: 'The confirmation didn’t match. Try again.',
+  'unknown-device': 'This phone isn’t signed up anymore. Turn phone notifications on again.',
+};
+
+async function request(url: string, path: string, token?: string, data: object = {}) {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (token) headers.Authorization = 'Bearer ' + token;
   const response = await fetch(url + '/' + path, {
     method: 'POST',
     keepalive: path === 'save',
     redirect: 'error',
-    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify(data),
     signal: AbortSignal.timeout(18000),
   });
-  if (!response.ok)
-    throw Error(
-      response.status === 401
-        ? 'Check your pairing code or reconnect this device.'
-        : response.status === 503
-          ? 'Set a private pairing code of at least 12 characters in Cloudflare.'
-          : response.status === 410
-            ? 'This subscription expired. Disconnect and reconnect.'
-            : 'Could not send the alert. Check the service and try again.',
-    );
+  if (!response.ok) {
+    const code = String(((await response.json().catch(() => ({}))) as { error?: string }).error ?? response.status);
+    throw new ServiceError(code, MESSAGES[code] ?? 'Could not reach Homefield’s alert service. Try again.');
+  }
   return response.json();
 }
+
+/** Why phone notifications can't be offered here, or undefined when they can. */
+export function phoneBlocker(): string | undefined {
+  const caps = notificationCapabilities();
+  if (!ALERTS_URL) return 'Phone notifications aren’t set up for this copy of Homefield. In-app alerts still work.';
+  if (caps.ios && !caps.standalone)
+    return 'In Safari, tap Share → Add to Home Screen, then open Homefield from that icon to get alerts on your Lock Screen.';
+  if (!caps.pushApi || !caps.notificationApi || !('serviceWorker' in navigator)) return 'This browser doesn’t support push notifications.';
+  if (caps.permission === 'denied') return 'Notifications are blocked. Allow Homefield in your device’s notification settings.';
+  if (swStatus.value !== 'active') return 'Finishing the app update. Reopen Homefield if this continues.';
+  return undefined;
+}
+
+/**
+ * Waits for the confirmation push: the service worker hands its proof to the
+ * page (or keeps it until asked, in case the page wasn't listening yet).
+ */
+function waitForProof(attempt: string, ms = 45000): { proof: Promise<string>; cancel: () => void } {
+  const sw = navigator.serviceWorker;
+  let stop = () => {};
+  const proof = new Promise<string>((resolve, reject) => {
+    const on = (e: MessageEvent) => {
+      if (e.data?.type === 'PUSH_PROOF' && e.data.attempt === attempt && typeof e.data.proof === 'string') {
+        stop();
+        resolve(e.data.proof);
+      }
+    };
+    const ask = setInterval(() => sw.controller?.postMessage({ type: 'GET_PROOF', attempt }), 1500);
+    const timer = setTimeout(() => {
+      stop();
+      reject(Error('The confirmation notification didn’t arrive. Check that notifications are allowed for Homefield and try again.'));
+    }, ms);
+    stop = () => {
+      clearInterval(ask);
+      clearTimeout(timer);
+      sw.removeEventListener('message', on);
+    };
+    sw.addEventListener('message', on);
+  });
+  proof.catch(() => {});
+  return { proof, cancel: () => stop() };
+}
+
+/**
+ * One tap: allow notifications, subscribe, confirm with an encrypted push and
+ * sign this phone up with Homefield's alert service. Nothing to type.
+ */
+export async function enablePhoneAlerts(): Promise<boolean> {
+  if (device.value) return true;
+  if (phoneBusy.value || phoneBlocker()) return false;
+  phoneBusy.value = true;
+  phoneNote.value = '';
+  error.value = '';
+  let sub: PushSubscription | undefined;
+  let wait: ReturnType<typeof waitForProof> | undefined;
+  try {
+    // Ask first, while the tap still counts as a user gesture (required on iPhone).
+    if ((await Notification.requestPermission()) !== 'granted')
+      throw Error('Allow notifications for Homefield in your device’s notification settings.');
+    const { key } = await request(ALERTS_URL, 'public-key');
+    const reg = await navigator.serviceWorker.ready;
+    const old = await reg.pushManager.getSubscription();
+    if (old) await old.unsubscribe();
+    sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+    const json = sub.toJSON();
+    const attempt = crypto.randomUUID();
+    wait = waitForProof(attempt);
+    await request(ALERTS_URL, 'challenge', undefined, { sub: json, attempt });
+    const proof = await wait.proof;
+    const prefs = rules.value;
+    const { token } = await request(ALERTS_URL, 'enroll', proof, { sub: json, rules: prefs, attempt });
+    device.value = { url: ALERTS_URL, token, synced: JSON.stringify(prefs) };
+    phoneNote.value = 'Phone notifications are on.';
+    // Replace the "Turning on…" confirmation with the result.
+    void reg
+      .showNotification('Homefield', { body: 'Game alerts are on for this device.', tag: 'homefield-test', icon: new URL('icons/icon-192.png', document.baseURI).href, data: { route: '#/settings' } })
+      .catch(() => {});
+    return true;
+  } catch (e) {
+    wait?.cancel();
+    if (sub && !device.value) await sub.unsubscribe().catch(() => false);
+    error.value = e instanceof TypeError ? 'Could not reach Homefield’s alert service. Check your connection and try again.' : e instanceof Error ? e.message : 'Try again.';
+    return false;
+  } finally {
+    phoneBusy.value = false;
+  }
+}
+
+/** Turning on a first alert also turns on phone notifications, once per visit, when this device can get them. */
+let offered = false;
+function offerPhone() {
+  if (offered || device.value || phoneBusy.value || phoneBlocker()) return;
+  offered = true;
+  void enablePhoneAlerts();
+}
+
+function PhoneButton({ label = 'Turn on phone notifications' }: { label?: string }) {
+  return (
+    <button class="btn btn--sm btn--primary" disabled={phoneBusy.value} onClick={() => void enablePhoneAlerts()}>
+      {phoneBusy.value ? 'Turning on…' : label}
+    </button>
+  );
+}
+
 let syncing = false;
 async function sync() {
   const d = device.value;
@@ -168,6 +288,7 @@ function changeRule(id: string, values: Kind[]) {
   else delete updated[id];
   rules.value = updated;
   if (device.value) void sync();
+  else if (values.length) offerPhone();
 }
 
 function AlertOptions({ id, live = false }: { id: string; live?: boolean }) {
@@ -244,9 +365,18 @@ export function MatchAlerts({ game }: { game: Game }) {
         ) : pending ? (
           'Saving alerts…'
         ) : on && !d ? (
-          <span>
-            In-app only. <a href={href('/settings')}>Set up phone alerts</a>
-          </span>
+          phoneBusy.value ? (
+            <span>Turning on phone notifications…</span>
+          ) : phoneBlocker() ? (
+            <span>
+              In-app only. {phoneBlocker()} <a href={href('/settings')}>Settings</a>
+            </span>
+          ) : (
+            <span>
+              {error.value ? <>{error.value} </> : 'In-app only. '}
+              <button onClick={() => void enablePhoneAlerts()}>Turn on phone notifications</button>
+            </span>
+          )
         ) : on && notificationCapabilities().permission !== 'granted' ? (
           'Allow Homefield notifications in device settings.'
         ) : null}
@@ -259,20 +389,19 @@ export function GameAlerts() {
   const caps = notificationCapabilities();
   const teams = settings.value.favoriteTeams;
   const d = device.value;
-  const [url, setUrl] = useState('');
-  const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
     setMessage('');
+    phoneNote.value = '';
     error.value = '';
     try {
       await fn();
     } catch (e) {
       error.value =
         e instanceof TypeError
-          ? 'Could not connect. Check the Worker URL and your connection.'
+          ? 'Could not reach Homefield’s alert service. Check your connection and try again.'
           : e instanceof Error
             ? e.message
             : 'Try again.';
@@ -280,39 +409,20 @@ export function GameAlerts() {
       setBusy(false);
     }
   };
-  const connect = async () => {
-    const origin = new URL(url.trim()).origin;
-    if (!/^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/.test(origin))
-      throw Error('Enter the HTTPS address ending in .workers.dev.');
-    if ((await Notification.requestPermission()) !== 'granted')
-      throw Error('Allow notifications for Homefield in your device settings.');
-    const { key: publicKey } = await request(origin, 'key', code.trim());
-    const reg = await navigator.serviceWorker.ready;
-    const old = await reg.pushManager.getSubscription();
-    if (old) await old.unsubscribe();
-    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: publicKey });
-    try {
-      const prefs = rules.value;
-      const { token } = await request(origin, 'connect', code.trim(), { sub, rules: prefs });
-      device.value = { url: origin, token, synced: JSON.stringify(prefs) };
-      setCode('');
-      setMessage('Test sent. Look for a Homefield notification.');
-    } catch (e) {
-      await sub.unsubscribe();
-      throw e;
-    }
-  };
-  const disconnect = async () => {
+  const turnOff = async () => {
     if (!d) return;
     const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription();
     if (sub && !(await sub.unsubscribe())) throw Error('Could not unsubscribe. Try again.');
     device.value = undefined;
     try {
       await request(d.url, 'remove', d.token);
+      setMessage('Phone notifications are off. In-app alerts continue while Homefield is open.');
     } catch {
-      setMessage('Phone alerts stopped locally. The service may retain this expired subscription until the next send.');
+      setMessage('Phone notifications stopped on this device. The service forgets it at its next send.');
     }
   };
+  const blocker = d ? undefined : phoneBlocker();
+  const status = busy || phoneBusy.value ? 'Working…' : error.value || message || phoneNote.value;
   return (
     <section class="settings-group">
       <h2>Game alerts</h2>
@@ -387,10 +497,10 @@ export function GameAlerts() {
               <>
                 <small>
                   {caps.permission !== 'granted'
-                    ? 'Notifications are blocked. Allow Homefield in Settings.'
+                    ? 'Notifications are blocked. Allow Homefield in your device’s notification settings.'
                     : d.synced === JSON.stringify(rules.value)
-                      ? 'Connected on this device'
-                      : 'Sync pending'}
+                      ? 'On for this device. Alerts arrive even when Homefield is closed.'
+                      : 'Saving your alert choices…'}
                 </small>
                 <div class="alert-actions">
                   <button
@@ -410,54 +520,22 @@ export function GameAlerts() {
                       Retry sync
                     </button>
                   )}
-                  <button class="btn btn--sm" disabled={busy} onClick={() => run(disconnect)}>
-                    Disconnect
+                  <button class="btn btn--sm" disabled={busy} onClick={() => run(turnOff)}>
+                    Turn off
                   </button>
                 </div>
               </>
-            ) : caps.ios && !caps.standalone ? (
-              <small>
-                In Safari, tap Share → Add to Home Screen. Open Homefield from that icon to enable phone alerts.
-              </small>
-            ) : !caps.pushApi || !caps.notificationApi ? (
-              <small>This browser doesn’t support push notifications.</small>
+            ) : blocker ? (
+              <small>{blocker}</small>
             ) : (
-              <details class="alert-setup">
-                <summary>Set up background alerts</summary>
-                <small>
-                  Deploy your own score checker on Cloudflare. Choose a unique pairing code of at least 12 characters.
-                  The service stores your push subscription and alert choices.
-                </small>
-                <a href={deploy} target="_blank" rel="noreferrer">
-                  Set up on Cloudflare ↗
-                </a>
-                <input
-                  aria-label="Worker URL"
-                  placeholder="https://…workers.dev"
-                  type="url"
-                  value={url}
-                  onInput={(e) => setUrl(e.currentTarget.value)}
-                />
-                <input
-                  aria-label="Pairing code"
-                  placeholder="Pairing code"
-                  type="password"
-                  value={code}
-                  onInput={(e) => setCode(e.currentTarget.value)}
-                />
-                <button
-                  class="btn"
-                  disabled={busy || !url || code.trim().length < 12 || swStatus.value !== 'active'}
-                  onClick={() => run(connect)}
-                >
-                  Connect &amp; send test
-                </button>
-                {swStatus.value !== 'active' && (
-                  <small>Waiting for the app update. Reopen Homefield if this continues.</small>
-                )}
-              </details>
+              <>
+                <small>Get alerts even when Homefield is closed. One tap: allow notifications when asked and you’re done.</small>
+                <div class="alert-actions">
+                  <PhoneButton />
+                </div>
+              </>
             )}
-            <small role="status">{busy ? 'Working…' : error.value || message}</small>
+            <small role="status">{status}</small>
           </div>
         </div>
       </div>

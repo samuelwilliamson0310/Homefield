@@ -43,10 +43,15 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+// The last sign-up confirmation received, kept briefly in case the page asks for it.
+let lastProof = null;
+
 self.addEventListener('message', (event) => {
   const type = event.data && event.data.type;
   if (type === 'SKIP_WAITING') self.skipWaiting();
   if (type === 'GET_VERSION' && event.source) event.source.postMessage({ type: 'VERSION', version: VERSION });
+  if (type === 'GET_PROOF' && event.source && lastProof && lastProof.attempt === event.data.attempt && Date.now() - lastProof.at < 60000)
+    event.source.postMessage({ type: 'PUSH_PROOF', attempt: lastProof.attempt, proof: lastProof.proof });
 });
 
 async function shellResponse(request) {
@@ -120,11 +125,26 @@ self.addEventListener('fetch', (event) => {
 });
 
 self.addEventListener('push', event => {
-  const n = event.data.json();
+  let n = {};
+  try {
+    n = (event.data && event.data.json()) || {};
+  } catch {
+    n = {};
+  }
   const route = /^#\/(game\/[a-z]+\/\d+|settings)$/.test(n.route) ? n.route : '#/';
-  event.waitUntil(self.registration.showNotification(n.title, {
-    body: n.body, tag: n.tag, icon: new URL('icons/icon-192.png', scopeUrl).href, data: { route }
-  }));
+  // Every push must show a notification (iPhone revokes push otherwise), including the sign-up confirmation.
+  const shown = self.registration.showNotification(n.title || 'Homefield', {
+    body: n.body || '', tag: n.tag, icon: new URL('icons/icon-192.png', scopeUrl).href, data: { route }
+  });
+  let told = Promise.resolve();
+  if (typeof n.proof === 'string' && typeof n.attempt === 'string') {
+    // Sign-up confirmation: hand the single-use proof to the open app, which completes the sign-up.
+    lastProof = { proof: n.proof, attempt: n.attempt, at: Date.now() };
+    told = self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windows) => {
+      for (const w of windows) w.postMessage({ type: 'PUSH_PROOF', attempt: n.attempt, proof: n.proof });
+    });
+  }
+  event.waitUntil(Promise.all([shown, told]));
 });
 self.addEventListener('notificationclick', event => {
   event.notification.close();

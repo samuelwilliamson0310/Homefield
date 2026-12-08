@@ -63,5 +63,7 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['tests/**/*.test.ts'],
+    // The alert Worker imports Cloudflare's runtime module; tests use a stand-in.
+    alias: { 'cloudflare:workers': join(process.cwd(), 'tests/stubs/cloudflare-workers.ts') },
   },
 });

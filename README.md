@@ -340,7 +340,17 @@ the version.
 
 ## Notifications
 
-Choose **Settings → Game alerts** for per-team in-app alerts. For alerts while Homefield is closed, follow the [Lock Screen setup](alerts/README.md).
+Choose alerts for any favorite team in **Settings → Game alerts**, or tap
+**Notify me** on a game. While Homefield is open, alerts appear in the app.
+
+For alerts on the Lock Screen while Homefield is closed, tap **Turn on phone
+notifications** (turning on any alert offers it too) and allow notifications.
+There is nothing to type: the app has its alert service built in, and each
+phone proves it receives that service's pushes instead of entering a code. On
+iPhone, open Homefield from the Home Screen first.
+
+The alert service is one free Cloudflare Worker. How it works, its limits and
+the owner's one-time setup are in [alerts/README.md](alerts/README.md).
 
 ---
 
@@ -348,12 +358,21 @@ Choose **Settings → Game alerts** for per-team in-app alerts. For alerts while
 
 | Layer | Command | What it proves |
 | --- | --- | --- |
-| Unit (60 tests) | `npm test` | Normalizers against real captured payloads: Georgia 34–Texas 17 SEC Championship, Georgia's record equals its schedule's W-L, Bills' standings row matches their record, NHL points order, EPL table, soccer running score rebuilt from key events equals the final, hockey goals; scheduler dedupe, backoff, `Retry-After`, pause/resume, invalidation; AHL parsing. |
+| Unit (80 tests) | `npm test` | Normalizers against real captured payloads: Georgia 34–Texas 17 SEC Championship, Georgia's record equals its schedule's W-L, Bills' standings row matches their record, NHL points order, EPL table, soccer running score rebuilt from key events equals the final, hockey goals; scheduler dedupe, backoff, `Retry-After`, pause/resume, invalidation; AHL parsing; alert detection; the alert service's sign-up (made-up, reused, mismatched or expired proofs are refused; only the published site and real push services are accepted; the 30-phone cap; per-phone tokens) and one scoreboard fetch per league shared by every phone. |
 | Live data | `npm run test:live` | Fetches current scoreboards for all 11 ESPN leagues and checks every game's teams, scores and status after the app's normalization. For games in progress, checks the 10 s fast lane against the scoreboard. On 2026-12-06 this verified 193 games (62 in progress); the fast lane agreed exactly with every live game checked. |
 | Endpoints | `npm run validate:endpoints` | Status, CORS, payload size and content for each endpoint and league → [docs/ENDPOINTS.md](docs/ENDPOINTS.md). |
 | Browser | `npm run e2e:smoke` | Every page on an iPhone-sized and a desktop viewport, in dark and light mode: no script or console errors, no error states. The game sheet opens over the list, steps to the next game with →, closes with Esc back to the same list, and opens from a cold-start game link. The service worker installs and the app loads offline. Every NFL score rendered on the Scores page is compared with ESPN's raw JSON. |
+| Alerts | `npm run e2e:alerts` | One-tap phone notifications in Chromium with the real app and service worker: no address or code fields; sign-up sends no credentials and calls the service in order; the confirmation push reaches the service worker, which hands its proof to the page; Send test and Turn off use the phone's token; turning on a team alert signs the phone up by itself; a copy on another site is told why it can't. The alert service is answered by the test (its own checks are in `tests/worker.test.ts`) and the push is delivered through Chrome DevTools. |
 
-The browser test drives the built site, so start `npm run preview` first. It
+The alerts test needs a build that points at its stand-in service:
+
+```bash
+VITE_ALERTS_URL=https://alerts.homefield.test npx vite build --outDir /tmp/hf-alerts
+npx vite preview --outDir /tmp/hf-alerts --port 4174
+npm run e2e:alerts
+```
+
+The smoke test drives the built site, so start `npm run preview` first. It
 uses Playwright with Chromium; if they aren't installed, run
 `npm install --no-save playwright` and `npx playwright install chromium`.
 
@@ -427,7 +446,9 @@ the next provider when one fails or is off.
   standings, box scores or AHL news.
 - **College football team pages cover every division, but scoreboards and
   standings show FBS.** FCS teams can be followed and their schedules load.
-- **Background alerts require setup** (see [Notifications](#notifications)).
+- **Lock Screen alerts need the built-in alert service.** A copy of the app
+  without its address, or on another site, offers in-app alerts only. The free
+  service holds up to 30 phones (see [Notifications](#notifications)).
 - **Background refresh on iPhone** is limited by iOS: an installed web app
   stops running shortly after it leaves the screen.
 - **Playoff simulator, "Who should I root for?" and projections** are not
@@ -448,7 +469,7 @@ the next provider when one fails or is off.
 | 1.5 | iOS-style redesign: scoreboard home, face-off cards, game sheet with swipe paging, team-color headers, live drive tracker | ✅ Done |
 | 2 | Deeper game centers (full drive charts, shot maps, lineups, bracket views), player pages, schedule filters | Next |
 | 3 | Playoff picture, simulator, "Who should I root for?", projections clearly separated from official standings | Planned |
-| 4 | Game alerts with optional personal push service | Implemented |
+| 4 | Game alerts: in-app, plus one-tap Lock Screen notifications through a shared free push service | Implemented |
 | 5 | Polish: widgets-style home layouts, more leagues, accessibility audit | Planned |
 
 ### Phase 1 log
