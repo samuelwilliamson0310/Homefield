@@ -108,3 +108,8 @@ export const BrandMark = (p: P) => (
     <path d="M23 21v22M41 21v22M23 32h18" stroke="#0a0d13" stroke-width="6.5" stroke-linecap="round" />
   </svg>
 );
+export const IconBell = (p:P) => (
+  <svg {...base} {...p}>
+    <path d="M6 9a6 6 0 0 1 12 0c0 5 2.5 6 2.5 8H3.5C3.5 15 6 14 6 9ZM10 20a2.3 2.3 0 0 0 4 0M12 2v1"/>
+  </svg>
+);

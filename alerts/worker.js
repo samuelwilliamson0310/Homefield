@@ -1,9 +1,9 @@
 import { DurableObject } from 'cloudflare:workers';
 import { keys, push } from './push.js';
-import { check, supports, choices } from './events.ts';
+import { check, supports, choices, expiredGame } from './events.ts';
 
 const headers = {
-  'X-Homefield-Alerts': '2',
+  'X-Homefield-Alerts': '3',
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
@@ -83,6 +83,9 @@ export class Watch extends DurableObject {
     this.running = true;
     try {
       for (const [id, d] of await this.store.list({ prefix: 'device:' })) {
+        for (const key of Object.keys(d.rules)) {
+          if (expiredGame(key, Date.now())) delete d.rules[key];
+        }
         let expired = false;
         await check(d.rules, d.history, async (notice) => {
           if (!expired && (await this.store.get(id))?.version === d.version)

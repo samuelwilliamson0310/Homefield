@@ -3446,10 +3446,14 @@ a.list__item:hover,
 }
 
 .app.team-page::before {
-  background: linear-gradient(180deg,
-    color-mix(in srgb, var(--team) 48%, black),
-    color-mix(in srgb, var(--team) 32%, black) 42%,
-    color-mix(in srgb, var(--team) 20%, #08080a));
+  background:
+    radial-gradient(ellipse 110% 53% at 4% 0%, rgba(255,255,255,.105), transparent 85%),
+    linear-gradient(180deg,
+      color-mix(in srgb, var(--team-tint) 84%, black),
+      color-mix(in srgb, var(--team-tint) 69%, black) 15%,
+      color-mix(in srgb, var(--team-tint) 45%, black) 35%,
+      color-mix(in srgb, var(--team-tint) 28%, #040406) 62%,
+      color-mix(in srgb, var(--team-tint) 17%, #08080a));
 }
 
 :root[data-theme='light'] .app.team-page {
@@ -3465,10 +3469,6 @@ a.list__item:hover,
     color-mix(in srgb, var(--team) 9%, #f7f7fa));
 }
 
-.team-hero--bright {
-  --hero-color: color-mix(in srgb, var(--team) 46%, black);
-}
-
 .team-hero {
   position: relative;
   display: flex;
@@ -3477,10 +3477,8 @@ a.list__item:hover,
   gap: 16px;
   margin: calc(-1 * (var(--navbar-h) + var(--safe-top))) calc(-1 * var(--pad)) 0;
   padding: calc(var(--navbar-h) + var(--safe-top) + 18px) calc(var(--pad) + var(--safe-right)) 22px calc(var(--pad) + var(--safe-left));
-  color: #fff;
-  background:
-    radial-gradient(120% 140% at 0% 0%, rgba(255, 255, 255, 0.14), transparent 60%),
-    linear-gradient(180deg, color-mix(in srgb, var(--hero-color, var(--team)) 92%, #000), color-mix(in srgb, var(--hero-color, var(--team)) 55%, #000));
+  color: var(--text);
+  background: transparent;
 }
 
 .team-hero .logo {
@@ -3502,11 +3500,11 @@ a.list__item:hover,
 .team-hero p {
   margin: 4px 0 0;
   font-size: 15px;
-  color: rgba(255, 255, 255, 0.75);
+  color: var(--text-2);
 }
 
 .team-hero p b {
-  color: #fff !important;
+  color: var(--text);
 }
 
 .team-hero .btn {
@@ -3637,3 +3635,13 @@ a.list__item:hover,
 .game-banner { position:fixed; z-index:500; top:calc(var(--safe-top) + 10px); left:50%; transform:translateX(-50%); width:min(420px,94vw); background:#07352e; color:white; border:1px solid #ffffff36; border-radius:22px; display:flex; align-items:center; box-shadow:0 10px 40px #0005; }
 .game-banner a { flex:1; padding:14px 18px; line-height:1.45; color:inherit; }
 .game-banner button { width:48px; height:48px; font-size:24px; }
+:root[data-theme='light'] .team-hero .btn[aria-pressed='true'] { color:var(--text); background:#0001; }
+.match-alert { margin:10px 0; }
+.match-alert-row { display:flex; align-items:center; justify-content:center; gap:10px; }
+.match-bell,.match-edit,.match-feedback button { appearance:none; border:0; background:transparent; color:var(--accent); min-height:44px; font-weight:600; }
+.match-bell { display:inline-flex; align-items:center; justify-content:center; gap:8px; padding:0 18px; background:var(--fill); border-radius:24px; }
+.match-bell[aria-pressed=true] { background:#65e9bb; color:#052822; }
+.match-options { margin-top:10px; border-radius:20px; background:var(--bg-elev); }
+.match-feedback { text-align:center; color:var(--text-2); font-size:13px; }
+.match-feedback span { display:block; padding:6px 8px 0; }
+.match-feedback a { color:var(--accent); text-decoration:underline; }

@@ -94,10 +94,12 @@ export function TeamPage({ leagueId, teamId }: { leagueId: string; teamId: strin
     const app = hero.current?.closest<HTMLElement>('.app');
     if (!app) return;
     app.style.setProperty('--team', color);
+    app.style.setProperty('--team-tint', luminance(color) > 0.18 ? 'color-mix(in srgb, var(--team) 54%, black)' : 'var(--team)');
     app.classList.add('team-page');
     return () => {
       app.classList.remove('team-page');
       app.style.removeProperty('--team');
+      app.style.removeProperty('--team-tint');
     };
   }, [color, !!team]);
 
@@ -121,7 +123,7 @@ export function TeamPage({ leagueId, teamId }: { leagueId: string; teamId: strin
 
   return (
     <>
-      <div ref={hero} class={`team-hero${luminance(color) > 0.18 ? ' team-hero--bright' : ''}`}>
+      <div ref={hero} class="team-hero">
         <TeamLogo team={team} size={72} decorative={false} />
         <div style={{ minWidth: 0 }}>
           <h1>{team.displayName}</h1>

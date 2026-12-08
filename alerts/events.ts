@@ -27,9 +27,19 @@ const leagues: Record<string, [string, number, string?]> = {
   ucl: ['soccer/uefa.champions', 2],
   wc: ['soccer/fifa.world', 2],
 };
+// Game keys carry the scheduled start so distant games need no extra polling.
+// Match by ESPN event ID even when a kickoff moves.
+export function gameRule(key: string) {
+  const match = /^([a-z]+):game:(\d{1,15}):(\d{10})$/.exec(key);
+  if (!match || !Object.hasOwn(leagues, match[1])) return;
+  return { league: match[1], id: match[2], start: Number(match[3]) * 1000 };
+}
 export function supports(key: string) {
-  const [league, id] = key.split(':');
-  return Object.hasOwn(leagues, league) && /^\d+$/.test(id) && key === league + ':' + id;
+  return Boolean(gameRule(key)) || (/^[a-z]+:\d+$/.test(key) && Object.hasOwn(leagues, key.split(':')[0]));
+}
+export function expiredGame(key: string, now: number) {
+  const g = gameRule(key);
+  return !!g && now > g.start + 48 * 3600000;
 }
 export function detect(league: string, event: any, rules: Rules, history: History, now: number): Notice | undefined {
   const game = event.competitions?.[0];
@@ -39,6 +49,10 @@ export function detect(league: string, event: any, rules: Rules, history: Histor
   const home = game?.competitors?.find((c: any) => c.homeAway === 'home');
   if (!away || !home || !type || !/^\d+$/.test(event.id) || /DELAY|POSTPON|SUSPEND|CANCEL/i.test(type.name)) return;
   const enabled = new Set([away, home].flatMap((c) => rules[league + ':' + c.team?.id] ?? []));
+  for (const rule of Object.keys(rules)) {
+    if (rule.startsWith(league + ':game:' + event.id + ':') && gameRule(rule) && !expiredGame(rule, now))
+      for (const kind of rules[rule]) enabled.add(kind);
+  }
   if (!enabled.size) return;
   const key = league + '/' + event.id;
   const prev = history[key];
@@ -95,7 +109,10 @@ export async function check(rules: Rules, history: History, send: (notice: Notic
   for (const key of Object.keys(history)) if (now - history[key].seen > 86400000) delete history[key];
   const active = new Set(
     Object.keys(rules)
-      .filter((k) => supports(k) && rules[k].length)
+      .filter((k) => {
+        const game = gameRule(k);
+        return supports(k) && rules[k].length && (!game || (!expiredGame(k, now) && game.start - now <= 86400000));
+      })
       .map((k) => k.split(':')[0]),
   );
   await Promise.all(

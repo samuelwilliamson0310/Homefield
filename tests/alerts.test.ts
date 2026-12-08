@@ -40,3 +40,27 @@ test('no historical or unselected notifications', () => {
   stale('in', 10, 3);
   expect(stale('post', 10, 3, 4, 'STATUS_FINAL', 900000)).toBeUndefined();
 });
+
+import { gameRule, supports, expiredGame } from '../alerts/events';
+test('a game can be followed without a team and never matches a different matchup', () => {
+  const event: any = structuredClone(board.events[0]);
+  const history: History = {};
+  const now = Date.now();
+  const id = 'nfl:game:' + event.id + ':' + Math.floor(now / 1000);
+  const prefs = { [id]: ['score', 'final'] as Kind[] };
+  expect(supports(id)).toBe(true);
+  expect(supports('nfl:game:1')).toBe(false);
+  expect(supports('ahl:game:123:1800000000')).toBe(false);
+  expect(gameRule(id)?.id).toBe(event.id);
+  expect(expiredGame(id, now + 49 * 3600000)).toBe(true);
+  const c = event.competitions[0];
+  c.status = { type: { state: 'in' }, period: 1 };
+  expect(detect('nfl', event, prefs, history, now)).toBeUndefined();
+  c.competitors[0].score = '57';
+  expect(detect('nfl', { ...event, id: '999' }, prefs, history, now)).toBeUndefined();
+  expect(detect('nfl', event, prefs, history, now)?.title).toBe('Score update');
+  const both = { ...prefs, ['nfl:' + c.competitors[0].team.id]: ['final'] as Kind[] };
+  c.status.type = { state: 'post', completed: true };
+  expect(detect('nfl', event, both, history, now)?.title).toBe('Final');
+  expect(detect('nfl', event, both, history, now)).toBeUndefined();
+});

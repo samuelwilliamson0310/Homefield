@@ -1,3 +1,4 @@
+import { MatchAlerts } from '../GameAlerts';
 import type { ComponentChildren } from 'preact';
 import { useState } from 'preact/hooks';
 import { getLeague, type LeagueDef } from '../../config/leagues';
@@ -453,6 +454,7 @@ export function GamePage({ leagueId, gameId }: { leagueId: string; gameId: strin
   return (
     <div class="game-page">
       <Header game={game} league={league} freshness={d ? <Freshness result={detail} /> : <Freshness result={board} />} />
+      <MatchAlerts key={game.leagueId+game.id} game={game} />
       <Linescore game={game} league={league} />
       {noDetail ? <p class="note">Box score, play-by-play and statistics aren’t available from the free {league.name} provider.</p> : null}
       <div class="game-tabs">
